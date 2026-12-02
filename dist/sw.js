@@ -4,7 +4,7 @@
  * - Con señal siempre se trae la versión nueva; sin señal se usa la guardada.
  * - Los datos (Supabase) no pasan por aquí: los maneja la app (src/offline.js).
  */
-const VERSION = 'bodega-v3';
+const VERSION = 'bodega-v4';   // v4: las librerías ahora vienen dentro de la app (lib/)
 const BASE = self.registration.scope;
 
 async function guardarTodo() {
