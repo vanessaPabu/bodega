@@ -3,6 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+  /* Radiofrecuencia (pantalla pequeña): la app se dibuja un poco más ancha y el equipo la achica para que quepa más.
+     Todo queda igual, solo a escala. En horizontal o en un celular normal no cambia nada. */
+  (function () {
+    try {
+      var m = document.querySelector('meta[name=viewport]'), normal = m.getAttribute('content');
+      var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+      var rf = a <= 400 && b <= 700 && window.matchMedia && matchMedia('(pointer: coarse)').matches;
+      if (!rf) return;
+      var poner = function () {
+        var vertical = (screen.orientation && screen.orientation.type ? screen.orientation.type.indexOf('portrait') === 0 : window.innerHeight >= window.innerWidth);
+        var c = vertical ? 'width=450, viewport-fit=cover' : normal;
+        if (m.getAttribute('content') !== c) m.setAttribute('content', c);
+      };
+      poner();
+      window.addEventListener('orientationchange', function () { setTimeout(poner, 150); });
+    } catch (e) {}
+  })();
+</script>
 <meta name="theme-color" content="#F5F5F4">
 <title>Bodega Atlantic</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -78,6 +97,9 @@
   .h3 { font-size: 16px; font-weight: 700; }
   .oculto { position: absolute; left: -9999px; }
   .txt-naranja { color: var(--txt-naranja); } .txt-rojo { color: var(--txt-rojo); }
+  /* Base general: lo que las regionales tienen distinto */
+  .bg-dif { color: var(--txt-naranja); font-weight: 700; }
+  .bg-tabla tr.bg-sede td { background: var(--seg); border-top: 0; padding-top: 4px; padding-bottom: 4px; }
   .error { color: var(--txt-rojo); font-size: 14px; margin: 8px 0 0; }
   .cargando { padding: 60px 20px; text-align: center; color: var(--muted); }
   .punto { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
@@ -294,11 +316,18 @@
     #print.modo-etq .etq svg { width: auto; max-width: 100%; height: var(--alto-cb, 22mm); }
     body { background: #FFFFFF !important; }
     #print.modo-rotulo { display: block !important; }
-    .rotulo { border: 2px solid #000; color: #000; font-family: Arial, Helvetica, sans-serif; break-after: page; page-break-after: always; display: flex; flex-direction: column; }
-    .rotulo:last-child { break-after: auto; page-break-after: auto; }
+    .rotulo { border: 2px solid #000; color: #000; font-family: Arial, Helvetica, sans-serif; display: flex; flex-direction: column; }
+    /* Cada rótulo en su hoja */
+    .rt-hoja { break-after: page; page-break-after: always; }
+    .rt-hoja:last-child { break-after: auto; page-break-after: auto; }
     /* Horizontal: un rótulo ocupa toda la hoja */
     .rt-carta .rotulo { width: 262mm; height: 198mm; font-size: 10.5pt; overflow: hidden; }
     .rt-10x15 .rotulo { width: 143mm; height: 93mm; font-size: 5.4pt; overflow: hidden; }
+    /* Varias copias del mismo rótulo: «ESTIBA 1», «ESTIBA 2»… arriba a la derecha, al lado del número grande */
+    .rt2-numfila { display: flex; align-items: center; justify-content: center; gap: 1.2em; max-width: 100%; }
+    .rt2-est { display: flex; flex-direction: column; align-items: center; border: 3px solid #000; padding: .3em .7em; line-height: 1; flex: none; }
+    .rt2-est small { font-size: 1.7em; font-weight: 800; letter-spacing: .06em; }
+    .rt2-est b { font-size: 5em; font-weight: 900; }
     /* Arriba el código a todo lo ancho y su código de barras grande y centrado (se lee y se escanea de lejos) */
     .rt2-cab { position: relative; border-bottom: 2px solid #000; display: flex; flex-direction: column; align-items: center; padding: .2em 1em .5em; }
     .rt2-emp { position: absolute; left: .9em; top: .6em; font-size: 1.1em; font-weight: 700; letter-spacing: .06em; }
@@ -657,16 +686,33 @@
   .fr-esp.fr-bloq { border-left-color: #5f6b78; background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(95,107,120,.12) 6px 12px); }
   /* Editor del plano */
   .ed { display: flex; flex-direction: column; gap: 10px; }
-  .ed-barra { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 12px; background: var(--card); position: sticky; top: 0; z-index: 6; }
-  .ed-herr { height: 40px; padding: 0 14px; border: 1px solid var(--borde2); border-radius: 10px; background: var(--card); color: var(--txt); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .ed-herr.on { background: var(--pri); border-color: var(--pri); color: #fff; }
+  .ed-barra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px; border: 1px solid var(--borde); border-radius: 14px; background: var(--card); box-shadow: var(--sombra); position: sticky; top: 0; z-index: 6; }
+  .ed-grupo { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 11px; background: var(--seg); }
+  .ed-herr { height: 34px; padding: 0 11px; border: 0; border-radius: 8px; background: transparent; color: var(--txt); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px; }
+  .ed-herr svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .ed-herr:hover:not(:disabled):not(.on) { background: var(--card); }
+  .ed-herr:disabled { opacity: .4; cursor: default; }
+  .ed-herr.on { background: var(--pri); color: var(--pri-tx, #fff); }
+  .ed-herr.ed-ico { width: 34px; padding: 0; justify-content: center; font-size: 17px; }
+  .ed-herr.ed-suave { border: 1px solid var(--borde); background: var(--card); }
+  .ed-herr.ed-suave:hover { background: var(--seg); }
+  .ed-sep { width: 1px; height: 24px; background: var(--borde); }
+  .ed-estado { font-size: 13px; color: var(--muted); }
+  .zc-tabla td { vertical-align: middle; }
+  .zc-tabla .zc-acc { width: 1%; white-space: nowrap; text-align: right; }
+  .zc-tabla .zc-acc .fila { justify-content: flex-end; }
   .ed-sin { color: #B26A00; font-weight: 700; font-size: 13px; }
-  .ed-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
-  .ed-wrap { overflow: auto; max-height: calc(100vh - 210px); border: 1px solid var(--borde); border-radius: 12px; background: var(--card); }
+  .ed-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 12px; align-items: start; }
+  .ed-wrap { overflow: auto; height: calc(100vh - 230px); min-height: 460px; border: 1px solid var(--borde); border-radius: 14px; background: var(--card); box-shadow: var(--sombra); }
   .ed-sizer { position: relative; }
   .ed-lienzo { position: absolute; left: 0; top: 0; transform-origin: 0 0; touch-action: none; user-select: none;
     background-color: var(--card); background-image: linear-gradient(var(--borde) 1px, transparent 1px), linear-gradient(90deg, var(--borde) 1px, transparent 1px);
     background-size: 50px 50px; --er: #c9d1da; --er-l: #8a96a3; }
+  :root[data-tema="oscuro"] .ed-lienzo { --er: #3A4350; --er-l: #66727F; }
+  :root[data-tema="oscuro"] .er { border-color: #7C8895; }
+  :root[data-tema="oscuro"] .em { background: #C9D1DA; }
+  .ed-panel > * { flex-shrink: 0; }
   .ed-lienzo.dibujando { cursor: crosshair; }
   .ed-lienzo [data-k] { cursor: move; }
   .ed-fondo { position: absolute; pointer-events: none; z-index: 0; }
@@ -1542,6 +1588,8 @@
   .barra-dos + .pl-cab { margin-top: 16px; }
   .pl-tit { margin: 0; font-size: 28px; font-weight: 500; letter-spacing: -.02em; line-height: 1.15; }
   .pl-acc { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pl-acc-abajo { margin-top: 16px; }
+  .kpis-cortos { grid-template-columns: repeat(auto-fill, minmax(150px, 200px)); margin-top: 0; }
   .pl-busca { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 999px; background: var(--card); border: 1px solid var(--borde); color: var(--muted); width: 300px; max-width: 100%; box-shadow: var(--sombra); }
   .pl-busca svg { width: 18px; height: 18px; flex: none; }
   .pl-busca.pl-busca-rack { width: 150px; }
@@ -1798,20 +1846,22 @@
     .pl-tit { font-size: 24px; }
     .pl-acc { width: 100%; }
     .pl-busca { width: 100%; }
-    .kcs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
-    .kc { padding: 12px; border-radius: 16px; }
-    .kc-top { gap: 8px; align-items: flex-start; }
-    .kc-ico { width: 26px; height: 26px; }
-    .kc-t { font-size: 12px; white-space: normal; line-height: 1.25; }
-    .kc-ir { width: 28px; height: 28px; }
-    .kc-v { margin-top: 10px; }
-    .kc-v b { font-size: 22px; }
-    .kc-v span { font-size: 12px; }
-    .kc-pie { flex-wrap: wrap; gap: 4px 6px; }
-    .kc-pie-t { white-space: normal; font-size: 12px; }
+    /* Tarjetas pequeñas: las tres en una sola fila, solo título, número y la flechita */
+    .kcs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+    .kc { padding: 8px; border-radius: 12px; box-shadow: none; }
+    .kc-top { gap: 4px; align-items: center; }
+    .kc-ico { display: none; }
+    .kc-t { font-size: 11px; white-space: normal; line-height: 1.2; }
+    .kc-ir { width: 24px; height: 24px; }
+    .kc-ir svg { width: 12px; height: 12px; }
+    .kc-v { margin-top: 4px; gap: 4px; }
+    .kc-v b { font-size: 18px; }
+    .kc-v span { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .kc-pie { display: none; }
+    .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-CHJnQAax.js"></script>
+  <script type="module" crossorigin src="./assets/index-CxtmSlpF.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>

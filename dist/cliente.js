@@ -379,7 +379,7 @@
       ['ciclico_asignar', 'Asignar cíclicos', 'Crear cíclicos (a quién y qué productos), cerrarlos y borrarlos'],
       ['ciclico_historial', 'Ver cíclicos cerrados', 'Ver los cíclicos ya cerrados («Cerrados» y «Todos»). Sin este permiso solo se ven los abiertos'],
       ['ciclico_sap', 'Ver SAP y diferencia de los cíclicos', 'Ver lo de SAP y la diferencia en los cíclicos que creó otra persona'],
-      ['ean_inventario', 'Agregar o cambiar EAN (Inventario)', 'Ponerle el EAN a un producto al contar (Ingresar y reconteos)']] },
+      ['ean_inventario', 'Agregar o cambiar EAN (Inventario)', 'Ponerle el EAN a un producto al contar (Inventario, cíclico y reconteos)']] },
     { k: 'productos', t: 'Productos', d: 'Catálogo y reportes del inventario', p: [
       ['prod_ver', 'Ver productos totales', 'La pestaña «Productos totales»: buscar y ver el catálogo con lo que hay en la bodega (solo ver)'],
       ['productos', 'Nuevo producto', 'Agregar productos nuevos al catálogo, uno por uno'],
@@ -1316,7 +1316,7 @@
     if (/^E\d{4,}$/i.test(v)) return buscarCodigo(v);
     const p = buscarProducto(v);
     if (p) { pitido(); return hojaProducto(p); }
-    if (pareceEan(v)) return hojaEanNuevo(v);
+    if (pareceEan(v) || pareceCodigo(v)) return codigoNuevo(v, null);
     abrirBuscarProducto(v);
     toast('No hay un producto con ese código exacto. Revisa la lista.', 'error');
   }/* ================= Ficha del producto: INGRESO · MOVER · SALIDA (todo en una ventana) ================= */
@@ -4157,15 +4157,16 @@
     return h;
   }
 
-  /* ----- Cabecera del plano: título, buscador, switches y las 4 tarjetas (jefe) ----- */
+  /* ----- Cabecera del plano: título, las tarjetas (jefe) y debajo el buscador y los switches, pegados al mapa ----- */
   function cabeceraPlano() {
     if (!sede || !sede.zonas.length) return '';
     const lugar = nombreRegional() || nombreSede(ses.sedeId);
     if (calorOn()) calorCargar();
     return `<div class="pl-cab">
       <div class="col gap4 pl-cab-t"><h1 class="pl-tit">Plano de bodega</h1>
-        <span class="muted small">${esc(lugar)} · Toca una posición para verla de frente</span></div>
-      <div class="pl-acc">
+        <span class="muted small">${esc(lugar)} · Toca una posición para verla de frente</span></div></div>
+      ${esJefe() ? kpis() : ''}
+      <div class="pl-acc pl-acc-abajo">
         <label class="pl-busca"><span class="oculto">Buscar producto o lote</span>${ICONOS.lupa}
           <input id="busca" placeholder="Resaltar producto o lote" value="${esc(busqueda)}" autocomplete="off"></label>
         <label class="pl-busca pl-busca-rack"><span class="oculto">Buscar rack</span>${ICONOS.lupa}
@@ -4175,8 +4176,7 @@
         ${pc3d() && !colocando ? `<label class="sw3d pl-sw"><input type="checkbox" role="switch" ${ver3d ? 'checked' : ''} onchange="ponerVer3d(this.checked)"><span class="sw3d-i" aria-hidden="true"></span>Ver en 3D</label>` : ''}
         ${!colocando ? `<label class="sw3d pl-sw pl-calor"><input type="checkbox" role="switch" ${calorOn() ? 'checked' : ''} onchange="ponerCalor(this.checked)"><span class="sw3d-i" aria-hidden="true"></span>Mapa de calor</label>` : ''}
         ${puedeCargarAereo() ? '<button class="btn btn-pri" onclick="abrirCargaAereo()">Cargar aéreo (Excel)</button>' : ''}
-      </div></div>
-      ${esJefe() ? kpis() : ''}`;
+      </div>`;
   }
 
   // Ver todo el mapa o una sola zona en grande (se recuerda en este equipo, por sede)
@@ -4490,13 +4490,14 @@
       <div class="kc-v"><b>${valor}</b><span>${unidad}</span></div>
       <div class="kc-pie">${badge}<span class="muted small kc-pie-t">${pie}</span></div></div>`;
     const b = (cls, t) => `<span class="kc-b ${cls}">${t}</span>`;
+    // «Totales por zona» (kpisPlanoHtml) no se muestra por ahora
     return `<div class="kcs">
       ${card(KPI_ICO.caja, 'var(--oro)', 'Espacios ocupados', 'ocupados', ocup, `de ${total}`, b('ok', pctKpi(ocup, total)), 'de la bodega')}
       ${card(KPI_ICO.reloj, 'var(--porvencer)', `Por vencer · ${diasPorVencer()} días`, 'porvencer', nProd(pv), nProd(pv) === 1 ? 'producto' : 'productos',
         pv.length ? b('atn', 'Atención') : b('ok', 'Al día'), pv.length ? `Próximo: ${fFecha(pv[0].l.vencimiento, true)}` : 'Nada por vencer')}
       ${card(KPI_ICO.alerta, 'var(--vencido)', 'Vencidos', 'vencidos', nProd(ven), nProd(ven) === 1 ? 'producto' : 'productos',
         ven.length ? b('mal', 'Urgente') : b('ok', 'Al día'), ven.length ? `Retirar de ${esc(lugar(ven[0]))}` : 'No hay vencidos')}
-    </div>${kpisPlanoHtml()}`;
+    </div>`;
   }
 
   // Lista de los productos de una tarjeta: el que se venció hace más tiempo arriba y el más reciente abajo
@@ -4559,6 +4560,7 @@
     usLista = null; pfLista = null; usEdit = null; pfEdit = null;
     historial = null; repSalidas = null; seguir = null; flujo = null; lugarCtx = null;
     rcnListas = null; rcnListasSede = '';
+    bg = null; avisosProd = null;
   }
   function limpiarDatosDeSede() {
     rotulos = null; sinImp = null; prLista = null; piLista = null;            // Rótulos y «Por imprimir»
@@ -4654,8 +4656,9 @@
   // Quién ve «Productos totales»: el permiso de verla, o cualquiera de los permisos que se usan desde ahí
   const PERM_PROD_TOT = ['prod_ver', 'productos', 'prod_editar', 'prod_cargar', 'prod_reemplazar', 'prod_almacenes', 'reportes', 'bitacora', 'deshacer_salida'];
   function tabsProductos() {
-    return [['inventario', 'Inventario'], ['ciclico', 'Cíclico'], ['totales', 'Productos totales']]
-      .filter(([k]) => k === 'totales' ? puedeAlguno(PERM_PROD_TOT) : k === 'ciclico' ? puedeAlguno(['ciclico', 'ciclico_asignar']) : puede('inventario'));
+    // «Base general» (los productos de todas las regionales) solo la ve el superadmin
+    return [['inventario', 'Inventario'], ['ciclico', 'Cíclico'], ['totales', 'Productos totales'], ['general', 'Base general']]
+      .filter(([k]) => k === 'general' ? puede('superadmin') : k === 'totales' ? puedeAlguno(PERM_PROD_TOT) : k === 'ciclico' ? puedeAlguno(['ciclico', 'ciclico_asignar']) : puede('inventario'));
   }
   function vistaProductos() {
     const tabs = tabsProductos();
@@ -4665,6 +4668,7 @@
       <div class="tabs">${tabs.map(([k, t]) => `<button class="tab ${prodTab === k ? 'on' : ''}" onclick="prodTab='${k}'; pintarApp()">${t}</button>`).join('')}</div>
       ${prodTab === 'inventario' ? vistaInventario()
         : prodTab === 'ciclico' ? vistaCiclico()
+        : prodTab === 'general' ? vistaBaseGeneral()
         : vistaProductosTotales()}
     </div>`;
   }
@@ -5242,7 +5246,10 @@
     invForm.prod = p ? p.id : '';
     invProdInfo();
     if (p && enter) { if ($('invProd')) $('invProd').value = p.id + ' · ' + p.nombre; $('invCPICKING').focus(); }
-    else if (enter && txt.trim()) toast('No hay un producto con ese código o nombre', 'error');
+    else if (enter && txt.trim()) {
+      if ((pareceEan(txt) || pareceCodigo(txt)) && !buscarProductos(txt, 1).length) return codigoNuevo(txt.trim(), 'inv');
+      toast('No hay un producto con ese código o nombre', 'error');
+    }
   }
 
   function invProdInfo() {
@@ -6171,12 +6178,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // Arriba de la lista: solo lo útil (cuántos se han cerrado y cómo va el de ahora)
   function resumenInventariosHtml() {
     const cerrados = invLista.filter(x => x.estado !== 'ABIERTO'), ab = invLista.find(x => x.estado === 'ABIERTO');
-    const nA = ab ? numsInv(ab) : null;
+    const nAb = invLista.filter(x => x.estado === 'ABIERTO').length;
     return `<section class="card col gap8">
-      <div class="kpis">
+      <div class="kpis kpis-cortos">
         ${puede('inv_historial') ? `<div class="kpi"><span class="muted small">Inventarios cerrados</span><span class="kpi-v">${cerrados.length}</span></div>` : ''}
-        <div class="kpi"><span class="muted small">En curso ${ayudaHtml('Cargado: productos que vienen en el Excel de SAP. Contado: los que ya se contaron. Total: todos los del inventario (SAP, plano o contados).')}</span>
-          <span class="kpi-v small-v">${nA ? numsMiniHtml(nA) : '—'}</span></div>
+        <div class="kpi"><span class="muted small">En curso</span><span class="kpi-v">${nAb}</span></div>
       </div>
     </section>`;
   }
@@ -6940,7 +6946,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       catch (err) { return toast(err.message, 'error'); }
     } else p = buscarProducto(v) || buscarProducto(v.replace(/\s+/g, ''));
     if (!p) {
-      if (pareceEan(v)) return eanNuevoEn(String(v).replace(/\s+/g, ''), 'rc');   // EAN que no está: ponérselo a un producto
+      if (pareceEan(v) || (!silencio && pareceCodigo(v))) return codigoNuevo(v, 'rc');   // código que no está: de qué producto es o crearlo
       if (!silencio) toast('No hay un producto con ese código', 'error');
       return;
     }
@@ -9521,7 +9527,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
   function agregarProdCicDesdeModal() {
     const v = $('apcProd').value, p = buscarProducto(v.split(' · ')[0]) || buscarProducto(v), er = $('acErr');
-    if (!p) { er.textContent = 'No hay un producto con ese código.'; er.hidden = false; return; }
+    if (!p) {
+      const t = String(v || '').trim();
+      if ((pareceEan(t) || pareceCodigo(t)) && !buscarProductos(t, 1, null, true).length) return codigoNuevo(t, 'apc');
+      er.textContent = 'No hay un producto con ese código.'; er.hidden = false; return;
+    }
     const S = cpScope();
     if (S.cic && S.cic.codigos.includes(p.id)) { er.textContent = 'Ese producto ya está en el cíclico.'; er.hidden = false; return; }
     window._agrCic = null;
@@ -9664,11 +9674,12 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const S = cpScope();
     if (!p) {
       const t = String(txt || '').replace(/\s+/g, '');
-      if (pareceEan(t) && !buscarProductos(txt, 1).length) return eanNuevoEn(t, 'ing');   // EAN que no está: ponérselo a un producto
+      if (pareceEan(t) && !buscarProductos(txt, 1).length) return codigoNuevo(t, 'ing');   // código que no está: de qué producto es o crearlo
       if (enter && String(txt || '').trim()) {
         const l = buscarProductos(txt, 8, S.cic ? S.cic.codigos : null);
         if (l.length === 1) return ingProducto(l[0].id, true);   // una sola coincidencia: esa es
         if (l.length) { ingSugerir(txt); toast('Escoge el producto de la lista'); return; }
+        if (pareceCodigo(t) && !buscarProductos(txt, 1).length) return codigoNuevo(t, 'ing');
         toast('No hay un producto con ese código o nombre', 'error');
       }
       return;
@@ -10362,6 +10373,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (!listo || prodAlm === null) return '<div class="cargando">Cargando productos…</div>';
     const alms = [...new Set(filasProdTotales().map(x => x.alm).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
     return `<div class="col gap12">
+      ${avisosProdHtml()}
       <div class="fila-sb wrap-f gap8">
         <span class="h2 fila gap8">Productos totales ${ayudaHtml('Aquí ves lo que tienes de cada producto en cada almacén. Picking, calidad y bloqueado salen del inventario en curso (todas las sedes) y el aéreo es lo que está ubicado en el plano. Total = picking + aéreo + calidad + bloqueado. Almacén y pasillo: con «Usar el pasillo cargado» encendido (Configuración → Ajustes) son los cargados para esta sede; apagado, los del plano. Toca «Ver» en un producto para moverlo, darle salida, ver su historial o dónde está.')}</span>
       </div>
@@ -10984,89 +10996,130 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   /* ---------- Rótulos de conteo (contingencia de inventario) ----------
    * Hojas para pegar donde está el producto (cava, empaques al vacío sin código visible): el código Atlantic
    * en barras y un cuadro para anotar la cantidad con marcador borrable. Individual: una hoja por producto.
-   * Lista: 6 por hoja, con la ubicación arriba si la escriben. Solo imprime: no guarda nada en la base. */
+   * Lista: 6 por hoja, con la ubicación arriba si la escriben.
+   * Funciona como los rótulos de estiba: lo que se escanea queda guardado al instante en «Por imprimir» (se ve en
+   * cualquier equipo de la sede); al imprimir pasa al historial, de donde se puede volver a imprimir. */
   let rtVista = 'estiba', rcnListasSede = '';
-  // Cada tipo tiene su propia lista: lo de Individual no pasa a Lista ni al revés
+  let rcnListas = null, rcnFalta40 = false, rcnOcup = false;
+  // Tipo y ubicación que se están usando en este equipo
   const rcn = (() => {
-    const r = { modo: 'ind', ind: [], lista: [], ubic: '' };
+    const r = { modo: 'ind', ubic: '', viejo: null };
     try {
       const x = JSON.parse(localStorage.getItem('rotConteo') || 'null');
       if (x) {
         r.modo = x.modo === 'lista' ? 'lista' : 'ind'; r.ubic = x.ubic || '';
-        if (Array.isArray(x.ind)) r.ind = x.ind;
-        if (Array.isArray(x.lista)) r.lista = x.lista;
-        if (Array.isArray(x.prods) && !x.ind && !x.lista) r[r.modo] = x.prods;   // de la versión anterior
+        // Lo que había quedado armado en este equipo (versión anterior): se sube a «Por imprimir»
+        const ind = Array.isArray(x.ind) ? x.ind : [], lis = Array.isArray(x.lista) ? x.lista : [];
+        if (ind.length || lis.length) r.viejo = { ind, lista: lis, ubic: x.ubic || '' };
       }
     } catch (e) {}
     return r;
   })();
-  const rcnL = () => (rcn.modo === 'lista' ? rcn.lista : rcn.ind);
-  const rcnGuardar = () => { try { localStorage.setItem('rotConteo', JSON.stringify(rcn)); } catch (e) {} };
+  const rcnGuardar = () => { try { localStorage.setItem('rotConteo', JSON.stringify({ modo: rcn.modo, ubic: rcn.ubic })); } catch (e) {} };
+  const rcnTipo = () => (rcn.modo === 'lista' ? 'LISTA' : 'IND');
+  // Tandas por imprimir del tipo escogido (Lista: una por ubicación) y lo ya impreso (historial)
+  const rcnPend = () => (rcnListas || []).filter(x => !x.impreso && x.tipo === rcnTipo());
+  const rcnHechas = () => (rcnListas || []).filter(x => x.impreso).sort((a, b) => String(b.impreso).localeCompare(String(a.impreso)));
+  const rcnHojas = l => l.reduce((a, x) => a + (x.tipo === 'LISTA' ? Math.ceil(x.codigos.length / 6) : x.codigos.length), 0);
   function rotTabsHtml() {
     return `<div class="tabs" role="tablist" aria-label="Rotular">
       <button class="tab ${rtVista === 'estiba' ? 'on' : ''}" onclick="rtVista='estiba'; pintarApp()">Rótulos de estiba</button>
       <button class="tab ${rtVista === 'conteo' ? 'on' : ''}" onclick="rtVista='conteo'; pintarApp()">Rótulos de conteo</button></div>`;
   }
   function vistaConteoRot() {
-    const n = rcnL().length, hojas = rcn.modo === 'ind' ? n : Math.ceil(n / 6);
+    const pend = rcnPend(), n = pend.reduce((a, x) => a + x.codigos.length, 0), hojas = rcnHojas(pend);
     return `<div class="col gap12">${rotTabsHtml()}
-      <div class="col gap4"><span class="h2">Rótulos de conteo ${ayudaHtml('Para el inventario, como plan de contingencia: se pegan donde está el producto (por ejemplo en la cava, donde el empaque al vacío no deja ver el código). Se anota la cantidad con marcador borrable y la radiofrecuencia escanea el código de barras para registrarla cuando haya señal.')}</span>
-        <span class="muted small">Escanea o escribe los códigos, revisa la lista y toca Imprimir.</span></div>
+      <div class="col gap4"><span class="h2">Rótulos de conteo ${ayudaHtml('Para el inventario, como plan de contingencia: se pegan donde está el producto (por ejemplo en la cava, donde el empaque al vacío no deja ver el código). Se anota la cantidad con marcador borrable. Lo que escaneas queda guardado al instante en «Por imprimir» y se ve en cualquier equipo de esta sede; al imprimirlo pasa al historial.')}</span>
+        <span class="muted small">Escanea o escribe los códigos y toca Imprimir. No hay que guardar nada.</span></div>
       <div class="rcn-arriba">
         <section class="card col gap12">
           <div><span class="lbl">Tipo</span>
             <div class="seg" role="group" aria-label="Tipo de rótulo">
               <button class="${rcn.modo === 'ind' ? 'on' : ''}" onclick="rcnModo('ind')">Individual</button>
               <button class="${rcn.modo === 'lista' ? 'on' : ''}" onclick="rcnModo('lista')">Lista (6 por hoja)</button></div></div>
-          ${rcn.modo === 'lista' ? `<div><label class="lbl" for="rcnUbic">Ubicación (opcional) ${ayudaHtml('Si la escribes o la escaneas, sale arriba de cada hoja con su código de barras: así queda claro qué productos van en ese lugar.')}</label>
+          ${rcn.modo === 'lista' ? `<div><label class="lbl" for="rcnUbic">Ubicación (opcional) ${ayudaHtml('Si la escribes o la escaneas, sale arriba de cada hoja con su código de barras: así queda claro qué productos van en ese lugar. Cada ubicación queda en su propia hoja.')}</label>
             ${campoConCamara(`<input id="rcnUbic" class="campo" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="Ej. 2000-07-02-01" value="${esc(rcn.ubic)}" onchange="rcnUbicar(this.value)">`, 'rcnUbic')}</div>` : ''}
           <div><label class="lbl" for="rcnCod">Producto</label>
             ${campoConCamara('<input id="rcnCod" class="campo" list="dlProductos" autocomplete="off" spellcheck="false" placeholder="Escanea o escribe el código y Enter">', 'rcnCod')}
             <span class="muted small">Puedes pegar varios códigos a la vez (uno por línea o separados por comas).</span></div>
-          <button class="btn btn-pri btn-xl" onclick="rcnImprimir()" ${n ? '' : 'disabled'}>${n ? `Imprimir ${hojas} hoja${hojas === 1 ? '' : 's'}` : 'Agrega productos para imprimir'}</button>
+          <button id="rcnImp" class="btn btn-pri btn-xl" onclick="rcnImprimir()" ${n ? '' : 'disabled'}>${n ? `Imprimir ${hojas} hoja${hojas === 1 ? '' : 's'}` : 'Agrega productos para imprimir'}</button>
         </section>
         <section class="card col gap8" aria-labelledby="rcnTit">
-          <div class="fila-sb"><span class="h3" id="rcnTit">${rcn.modo === 'lista' ? 'Lista' : 'Individual'}: para imprimir (${n})</span>${n ? '<button class="btn btn-sec btn-mini" onclick="rcnVaciar()">Quitar todos</button>' : ''}</div>
-          ${n ? `<div class="rcn-lista">${rcnL().map((k, i) => { const p = prodDe(k);
-            return `<div class="rcn-item"><span class="rcn-n">${i + 1}</span><span class="col" style="min-width:0;flex:1"><b>${esc(k)}</b><span class="small">${esc(p ? p.nombre : 'No está en Productos')}</span></span>
-              <button class="btn btn-sec btn-mini" onclick="rcnQuitar(${i})" aria-label="Quitar ${esc(k)}">✕</button></div>`; }).join('')}</div>`
-            : '<p class="muted">Todavía no hay productos. Escanea el primero.</p>'}
-          ${n ? `<div class="rcn-guardar col gap8">
-            <label class="lbl" for="rcnNom">¿La imprimen en otro equipo? Guárdala con un nombre ${ayudaHtml('La lista queda guardada para esta sede: en la oficina (o en cualquier equipo) la ven en «Listas guardadas» y la imprimen.')}</label>
-            <div class="fila gap8"><input id="rcnNom" class="campo" style="flex:1;min-width:0" maxlength="80" autocomplete="off" placeholder="Ej. Cava −17 pasillo 2">
-              <button id="rcnGuardar" class="btn btn-sec" onclick="rcnGuardarLista()">Guardar lista</button></div>
-            <p id="rcnErr" class="error" hidden></p></div>` : ''}
+          <div class="fila-sb wrap-f gap8"><span class="h3" id="rcnTit">Por imprimir · ${rcn.modo === 'lista' ? 'Lista' : 'Individual'} (${n})</span>
+            <span class="fila gap8"><button class="btn btn-sec btn-mini" onclick="rcnCargarListas()">Actualizar</button>${n ? '<button class="btn btn-sec btn-mini" onclick="rcnVaciar()">Quitar todos</button>' : ''}</span></div>
+          <div id="rcnPend">${rcnPendHtml()}</div>
         </section>
       </div>
       <section class="card col gap8" aria-labelledby="rcnLT">
-        <div class="fila-sb wrap-f gap8"><span class="h3" id="rcnLT">Listas guardadas · ${esc(nombreSede(ses.sedeId))}</span>
-          <button class="btn btn-sec btn-mini" onclick="rcnListas = rcnListas || []; rcnCargarListas()">Actualizar</button></div>
+        <span class="h3" id="rcnLT">Historial · ${esc(nombreSede(ses.sedeId))}</span>
         <div id="rcnListas">${rcnListasHtml()}</div>
       </section></div>`;
   }
+  function rcnPendHtml() {
+    if (rcnListas === null) return '<div class="cargando">Cargando…</div>';
+    if (rcnFalta40) return `<p class="muted">${MSG_ADMIN}</p>`;
+    const pend = rcnPend();
+    if (!pend.length) return '<p class="muted">No hay nada por imprimir. Escanea el primero.</p>';
+    let k = 0;
+    return pend.map(x => `${x.tipo === 'LISTA' ? `<span class="small"><b>${x.ubicacion ? 'Ubicación ' + esc(x.ubicacion) : 'Sin ubicación'}</b> · ${x.codigos.length} producto${x.codigos.length === 1 ? '' : 's'}</span>` : ''}
+      <div class="rcn-lista">${x.codigos.map(c => { const p = prodDe(c); k++;
+        return `<div class="rcn-item"><span class="rcn-n">${k}</span><span class="col" style="min-width:0;flex:1"><b>${esc(c)}</b><span class="small">${esc(p ? p.nombre : 'No está en Productos')}</span></span>
+          <button class="btn btn-sec btn-mini" onclick="rcnQuitar('${esc(x.id)}', '${esc(c)}')" aria-label="Quitar ${esc(c)}">✕</button></div>`; }).join('')}</div>`).join('')
+      + `<span class="muted small">La hizo ${esc([...new Set(pend.map(x => x.creadoPor).filter(Boolean))].join(', ') || '—')} · se ve en todos los equipos de la sede</span>`;
+  }
+  function rcnRepintar() {
+    if (!(vista === 'rotulo' && rtVista === 'conteo')) return;
+    const foco = document.activeElement && document.activeElement.id, val = $('rcnCod') ? $('rcnCod').value : '';
+    pintarApp();
+    if ($('rcnCod')) { $('rcnCod').value = foco === 'rcnCod' ? val : ''; if (foco === 'rcnCod' || !foco) $('rcnCod').focus({ preventScroll: true }); }
+  }
   function rcnModo(m) { rcn.modo = m; rcnGuardar(); pintarApp(); }
   function rcnUbicar(v) { rcn.ubic = String(v || '').trim().toUpperCase(); rcnGuardar(); }
-  function rcnQuitar(i) { rcnL().splice(i, 1); rcnGuardar(); pintarApp(); setTimeout(() => $('rcnCod') && $('rcnCod').focus(), 30); }
-  function rcnVaciar() { rcn[rcn.modo] = []; rcnGuardar(); pintarApp(); }
+  function rcnPoner(x) {   // una tanda que llegó del servidor
+    rcnListas = (rcnListas || []).filter(y => y.id !== x.id); rcnListas.unshift(x);
+  }
+  function rcnQuitar(id, codigo) {
+    llamar('bdQuitarConteoRot', { id, codigo }).then(x => {
+      rcnListas = (rcnListas || []).filter(y => y.id !== id); if (x) rcnPoner(x);
+      rcnRepintar();
+    }).catch(e => toast(e.message, 'error'));
+  }
+  function rcnVaciar() {
+    const pend = rcnPend();
+    Promise.all(pend.map(x => llamar('bdBorrarListaConteo', x.id))).then(() => { rcnListas = (rcnListas || []).filter(y => !pend.includes(y)); rcnRepintar(); })
+      .catch(e => toast(e.message, 'error'));
+  }
   function rcnAgregar(txt) {
     let partes = String(txt || '').split(/[\n,;\t]+/).map(x => x.trim()).filter(Boolean);
     if (partes.length === 1 && !buscarProducto(partes[0].split(' · ')[0])) {
       const ws = partes[0].split(/\s+/);
       if (ws.length > 1 && ws.every(w => buscarProducto(w))) partes = ws;
     }
-    const malos = [], ya = [];
-    let n = 0;
+    if ($('rcnUbic')) rcnUbicar($('rcnUbic').value);
+    const malos = [], ya = [], cods = [];
+    const yaEstan = new Set(rcnPend().filter(x => x.tipo === 'IND' || String(x.ubicacion || '') === (rcn.modo === 'lista' ? rcn.ubic : '')).flatMap(x => x.codigos));
     partes.forEach(t => {
       const p = buscarProducto(t.split(' · ')[0]) || buscarProducto(t);
       if (!p) return malos.push(t);
-      if (rcnL().includes(p.id)) return ya.push(p.id);
-      rcnL().push(p.id); n++;
+      if (yaEstan.has(p.id) || cods.includes(p.id)) return ya.push(p.id);
+      cods.push(p.id);
     });
-    rcnGuardar();
-    if (n) { pitido(); pintarApp(); setTimeout(() => $('rcnCod') && $('rcnCod').focus(), 30); }
-    else if ($('rcnCod')) { $('rcnCod').value = ''; $('rcnCod').focus(); }
+    if ($('rcnCod')) $('rcnCod').value = '';
     if (malos.length) toast(`No hay producto con ${malos.length === 1 ? 'el código' : 'los códigos'} ${malos.slice(0, 5).join(', ')}`, 'error');
-    else if (ya.length && !n) toast(`${ya.join(', ')} ya está en la lista`, 'error');
+    else if (ya.length && !cods.length) toast(`${ya.join(', ')} ya está por imprimir`, 'error');
+    if (!cods.length) { if ($('rcnCod')) $('rcnCod').focus(); return Promise.resolve(); }
+    return llamar('bdAgregarConteoRot', { sedeId: ses.sedeId, tipo: rcnTipo(), ubicacion: rcn.modo === 'lista' ? rcn.ubic : '', codigos: cods, usuario: ses.nombre })
+      .then(x => { rcnPoner(x); pitido(); rcnRepintar(); })
+      .catch(e => toast(e.message, 'error'));
+  }
+  // Lo que había quedado armado en este equipo con la versión anterior pasa a «Por imprimir»
+  function rcnSubirViejo() {
+    const v = rcn.viejo; if (!v || rcnFalta40) return;
+    rcn.viejo = null; rcnGuardar();
+    const pasos = [];
+    if (v.ind.length) pasos.push({ sedeId: ses.sedeId, tipo: 'IND', ubicacion: '', codigos: v.ind, usuario: ses.nombre });
+    if (v.lista.length) pasos.push({ sedeId: ses.sedeId, tipo: 'LISTA', ubicacion: v.ubic, codigos: v.lista, usuario: ses.nombre });
+    pasos.reduce((pr, d) => pr.then(() => llamar('bdAgregarConteoRot', d).then(rcnPoner)), Promise.resolve()).then(rcnRepintar).catch(() => {});
   }
   function enlazarConteoRot() {
     if (rcnListasSede !== ses.sedeId) { rcnListasSede = ses.sedeId; rcnListas = null; rcnCargarListas(); }   // al entrar o al cambiar de sede
@@ -11090,28 +11143,40 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (modo === 'ind') return n <= 18 ? 60 : n <= 30 ? 50 : n <= 45 ? 42 : 34;
     return n <= 22 ? 22 : n <= 36 ? 19 : 16;
   };
+  // Imprime todo lo que está por imprimir del tipo escogido y lo pasa al historial
   function rcnImprimir() {
-    if (!rcnL().length) return;
-    if ($('rcnUbic')) rcnUbicar($('rcnUbic').value);
-    return rcnImprimirCon(rcnL(), rcn.modo, rcn.modo === 'lista' ? rcn.ubic : '');
+    const pend = rcnPend();
+    if (!pend.length || rcnOcup) return;
+    if (!rcnImprimirVarias(pend.map(x => ({ codigos: x.codigos, modo: x.tipo === 'LISTA' ? 'lista' : 'ind', ubic: x.tipo === 'LISTA' ? x.ubicacion : '' })))) return;
+    rcnOcup = true;
+    Promise.all(pend.map(x => llamar('bdImpresaListaConteo', { id: x.id, usuario: ses.nombre }).then(n => Object.assign(x, n)).catch(() => {})))
+      .finally(() => { rcnOcup = false; rcnRepintar(); });
   }
   // codigos: lista de códigos · modo: 'ind' | 'lista' · ubic: ubicación (solo lista). Devuelve true si mandó a imprimir
-  function rcnImprimirCon(codigos, modo, ubic) {
+  function rcnImprimirCon(codigos, modo, ubic) { return rcnImprimirVarias([{ codigos, modo, ubic }]); }
+  // Varias tandas en una sola impresión: [{ codigos, modo, ubic }]
+  function rcnImprimirVarias(grupos) {
     if (!window.JsBarcode) { toast('No se pudo cargar el dibujo del código de barras. Revisa la conexión y vuelve a intentarlo.', 'error'); return false; }
     const pr = $('print');
     pr.className = 'modo-conteo';
+    pr.innerHTML = grupos.map(g => rcnHojasHtml(g.codigos, g.modo, g.ubic)).join('');
+    rcnDibujarYImprimir(pr);
+    return true;
+  }
+  function rcnHojasHtml(codigos, modo, ubic) {
     const ps = codigos.map(k => ({ k, nom: (prodDe(k) || {}).nombre || k }));
     if (modo === 'ind') {
-      pr.innerHTML = ps.map(x => `<div class="rcx-hoja rcx-ind"><div class="rcx-cinta"></div>
+      return ps.map(x => `<div class="rcx-hoja rcx-ind"><div class="rcx-cinta"></div>
         <div class="rcx-nombre" style="font-size:${rcnTamNombre(x.nom, 'ind')}pt">${esc(x.nom)}</div>
         <div class="rcx-abajo">
           <div class="rcx-cbcaja"><svg class="rcx-cb" data-rcx="${esc(x.k)}" data-g="1"></svg><div class="rcx-atl">${esc(x.k)}</div></div>
           <div class="rcx-cuadro"><div class="rcx-blanco"></div><div class="rcx-pie">CANTIDAD</div></div>
         </div></div>`).join('');
-    } else {
+    }
+    {
       const hojas = [];
       for (let i = 0; i < ps.length; i += 6) hojas.push(ps.slice(i, i + 6));
-      pr.innerHTML = hojas.map(h => `<div class="rcx-hoja rcx-lista ${ubic ? 'con-ubic' : ''}"><div class="rcx-cinta"></div>
+      return hojas.map(h => `<div class="rcx-hoja rcx-lista ${ubic ? 'con-ubic' : ''}"><div class="rcx-cinta"></div>
         ${ubic ? `<div class="rcx-ubic"><span class="rcx-ubic-t">UBICACIÓN</span><b>${esc(ubic)}</b><svg class="rcx-cb" data-rcx="${esc(ubic)}"></svg></div>` : ''}
         <div class="rcx-filas">${h.map(x => `<div class="rcx-fila">
           <div class="rcx-cbcaja"><svg class="rcx-cb" data-rcx="${esc(x.k)}"></svg><div class="rcx-atl">${esc(x.k)}</div></div>
@@ -11119,6 +11184,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           <div class="rcx-cuadro"><div class="rcx-blanco"></div><div class="rcx-pie">CANTIDAD</div></div></div>`).join('')}</div>
       </div>`).join('');
     }
+  }
+  function rcnDibujarYImprimir(pr) {
     let st = $('pagina');
     if (!st) { st = document.createElement('style'); st.id = 'pagina'; document.head.appendChild(st); }
     st.textContent = '@page { size: letter landscape; margin: 8mm; }';
@@ -11129,59 +11196,36 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       el.setAttribute('preserveAspectRatio', 'none');
     });
     setTimeout(() => window.print(), 150);
-    return true;
   }
 
-  // Listas guardadas de la sede (se arman en planta y se imprimen en la oficina)
-  let rcnListas = null, rcnFalta40 = false, rcnFil = 'pend', rcnBorrar = '';
+  // Historial de la sede (todo lo impreso): se puede volver a imprimir
   function rcnCargarListas() {
-    llamar('bdListasConteo', ses.sedeId).then(r => { rcnListas = r.listas; rcnFalta40 = r.falta; if (vista === 'rotulo' && rtVista === 'conteo') rcnPintarListas(); })
+    llamar('bdListasConteo', ses.sedeId).then(r => { rcnListas = r.listas; rcnFalta40 = r.falta; if (rcnFalta40) registrarError('Rótulos de conteo: falta correr el script 40 en Supabase.', 'Rotular · conteo', 'rotulo'); rcnSubirViejo(); rcnRepintar(); })
       .catch(e => { rcnListas = rcnListas || []; if ($('rcnListas')) $('rcnListas').innerHTML = `<p class="error">${esc(e.message)}</p>`; });
   }
   function rcnPintarListas() { if ($('rcnListas')) $('rcnListas').innerHTML = rcnListasHtml(); }
   function rcnListasHtml() {
-    if (rcnListas === null) return '<div class="cargando">Cargando listas…</div>';
-    if (rcnFalta40) { registrarError('Listas de rótulos de conteo: falta correr el script 40 en Supabase.', 'Rotular · conteo', 'rotulo'); return `<p class="muted">${MSG_ADMIN}</p>`; }
-    const l = rcnListas.filter(x => rcnFil === 'todas' || (rcnFil === 'pend' ? !x.impreso : !!x.impreso));
+    if (rcnListas === null) return '<div class="cargando">Cargando…</div>';
+    if (rcnFalta40) return `<p class="muted">${MSG_ADMIN}</p>`;
+    const l = rcnHechas();
+    if (!l.length) return '<p class="muted">Todavía no se ha impreso nada.</p>';
     const { filas, barra } = paginar('rcnListas', l, rcnPintarListas);
-    const seg = `<div class="seg seg-3" role="group" aria-label="Qué listas ver">${[['pend', 'Por imprimir'], ['imp', 'Impresas'], ['todas', 'Todas']]
-      .map(([k, t]) => `<button class="${rcnFil === k ? 'on' : ''}" onclick="rcnFil='${k}'; pagInicio('rcnListas'); rcnPintarListas()">${t}</button>`).join('')}</div>`;
-    if (!l.length) return seg + `<p class="muted mt8">${rcnFil === 'imp' ? 'Todavía no hay listas impresas.' : rcnFil === 'pend' ? 'No hay listas por imprimir.' : 'Todavía no hay listas guardadas.'}</p>`;
-    return seg + `<div class="tabla-wrap mt8"><table class="tabla"><thead><tr><th>Nombre</th><th>Tipo</th><th class="num">Productos</th><th>La hizo</th><th>Estado</th><th></th></tr></thead><tbody>
+    return `<div class="tabla-wrap"><table class="tabla"><thead><tr><th>Impreso</th><th>Tipo</th><th>Ubicación</th><th class="num">Cantidad</th><th>Productos</th><th>La hizo</th><th></th></tr></thead><tbody>
       ${filas.map(x => `<tr>
-        <td><b>${esc(x.nombre)}</b>${x.ubicacion ? `<div class="muted small">Ubicación ${esc(x.ubicacion)}</div>` : ''}</td>
+        <td class="nowrap">${fechaHora(x.impreso)}<div class="muted small">${esc(x.impresoPor || '')}</div></td>
         <td>${x.tipo === 'LISTA' ? 'Lista' : 'Individual'}</td>
+        <td class="nowrap">${x.ubicacion ? esc(x.ubicacion) : '<span class="muted">—</span>'}</td>
         <td class="num">${x.codigos.length}</td>
-        <td>${esc(x.creadoPor || '—')}<div class="muted small">${fechaHora(x.creado)}</div></td>
-        <td>${x.impreso ? `<span class="tag ok">Impresa</span><div class="muted small">${esc(x.impresoPor || '')} ${fechaHora(x.impreso)}</div>` : '<span class="tag">Por imprimir</span>'}</td>
-        <td class="nowrap">${rcnBorrar === x.id
-          ? `<span class="small">¿Borrar?</span> <button class="btn btn-sal-solido btn-mini" onclick="rcnBorrarLista('${esc(x.id)}')">Sí, borrar</button> <button class="btn btn-sec btn-mini" onclick="rcnBorrar=''; rcnPintarListas()">No</button>`
-          : `<button class="btn btn-pri btn-mini" onclick="rcnImprimirLista('${esc(x.id)}')">Imprimir</button> <button class="btn btn-sec btn-mini" onclick="rcnBorrar='${esc(x.id)}'; rcnPintarListas()" aria-label="Borrar la lista ${esc(x.nombre)}">Borrar</button>`}</td>
+        <td class="small">${x.codigos.slice(0, 4).map(c => esc(c + ' ' + ((prodDe(c) || {}).nombre || ''))).join('<br>')}${x.codigos.length > 4 ? `<br><span class="muted">y ${x.codigos.length - 4} más</span>` : ''}</td>
+        <td>${esc(x.creadoPor || '—')}</td>
+        <td class="nowrap"><button class="btn btn-sec btn-mini" onclick="rcnImprimirLista('${esc(x.id)}')">Volver a imprimir</button></td>
       </tr>`).join('')}</tbody></table></div>${barra}`;
-  }
-  function rcnGuardarLista() {
-    const nom = ($('rcnNom') && $('rcnNom').value.trim()) || '', er = $('rcnErr'), b = $('rcnGuardar');
-    if ($('rcnUbic')) rcnUbicar($('rcnUbic').value);
-    if (!nom) { er.textContent = 'Escribe un nombre para la lista (por ejemplo «Cava −17 pasillo 2»).'; er.hidden = false; $('rcnNom').focus(); return; }
-    b.disabled = true; b.textContent = 'Guardando…';
-    llamar('bdGuardarListaConteo', { sedeId: ses.sedeId, nombre: nom, tipo: rcn.modo === 'lista' ? 'LISTA' : 'IND', ubicacion: rcn.modo === 'lista' ? rcn.ubic : '', codigos: rcnL(), usuario: ses.nombre })
-      .then(x => {
-        rcn[rcn.modo] = []; if (rcn.modo === 'lista') rcn.ubic = ''; rcnGuardar();
-        (rcnListas = rcnListas || []).unshift(x); rcnFil = 'pend'; pagInicio('rcnListas');
-        pitido(); toast(`Lista «${x.nombre}» guardada. Ya la pueden imprimir desde otro equipo de esta sede.`, 'ok');
-        pintarApp();
-      })
-      .catch(e => { er.textContent = e.message; er.hidden = false; b.disabled = false; b.textContent = 'Guardar lista'; });
   }
   function rcnImprimirLista(id) {
     const x = (rcnListas || []).find(y => y.id === id);
     if (!x) return;
     if (!rcnImprimirCon(x.codigos, x.tipo === 'LISTA' ? 'lista' : 'ind', x.tipo === 'LISTA' ? x.ubicacion : '')) return;
     llamar('bdImpresaListaConteo', { id, usuario: ses.nombre }).then(n => { Object.assign(x, n); rcnPintarListas(); }).catch(() => {});
-  }
-  function rcnBorrarLista(id) {
-    llamar('bdBorrarListaConteo', id).then(() => { rcnListas = (rcnListas || []).filter(y => y.id !== id); rcnBorrar = ''; rcnPintarListas(); toast('Lista borrada', 'ok'); })
-      .catch(e => toast(e.message, 'error'));
   }
 
   function vistaRotulo() {
@@ -11390,7 +11434,9 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     };
     c.addEventListener('input', actualizar);
     c.addEventListener('change', actualizar);
-    c.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); actualizar(); const s = $('rtCajas') || $('rtPC'); if (s) s.focus(); } });
+    // Solo un Enter de verdad (tecla o pistola) pasa a la cantidad; un Enter que no viene del teclado no hace nada
+    c.addEventListener('keydown', ev => { if (ev.key !== 'Enter') return; ev.preventDefault(); if (ev.isTrusted === false) return;
+      actualizar(); const s = $('rtCajas') || $('rtPC'); if (s) s.focus(); });
     pintarRtTipo();
     enlazarRotulos();
     if (rotulos === null) cargarRotulos();
@@ -11601,7 +11647,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     try {
       for (let k = 0; k < n; k++) {
         if (boton && n > 1) boton.textContent = `Guardando ${k + 1} de ${n}…`;
-        const e = await llamar('bdCrearEtiqueta', Object.assign({ sedeId: ses.sedeId }, datos));
+        const e = await llamar('bdCrearEtiqueta', Object.assign({ sedeId: ses.sedeId }, datos, n > 1 ? { estibaN: k + 1 } : {}));
+        if (n > 1) e.estibaN = k + 1;   // varias estibas iguales: en el rótulo sale «ESTIBA 1», «ESTIBA 2»…
         creados.push(e);
         tanda.push(Object.assign({ imprimir: true }, e));
         if (rotulos) rotulos = [Object.assign({ sede: '' }, e)].concat(rotulos);
@@ -11817,11 +11864,15 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
 
   // Rótulo (opción 1): arriba el código a todo lo ancho con su código de barras centrado; el vencimiento más grande que el recibo;
   // abajo, pequeños y a la misma altura, el código Nutresa y el responsable
-  function rotuloHtml(e) {
+  // Con el recuadro de ESTIBA al lado, el número grande se achica un poco si el código es largo (no se tapan)
+  const rtTamNum = c => { const l = String(c || '').length; return l <= 5 ? 16 : l === 6 ? 14.5 : l === 7 ? 12.5 : 11; };
+  // n: número de estiba cuando se imprimen varias copias del mismo rótulo (ESTIBA 1, ESTIBA 2…)
+  function rotuloHtml(e, n) {
     const peso = e.tipo === 'PESO';
-    return `<div class="rotulo">
+    return `<div class="rt-hoja"><div class="rotulo">
       <div class="rt2-cab"><span class="rt2-emp">${esc(ini.empresa || '')}</span>
-        <div class="rt2-num">${esc(e.codigo)}</div><svg class="rt2-cb" data-cb="${esc(e.id)}"></svg></div>
+        ${n ? `<div class="rt2-numfila"><div class="rt2-num" style="font-size:${rtTamNum(e.codigo)}em">${esc(e.codigo)}</div><span class="rt2-est"><small>ESTIBA</small><b>${n}</b></span></div>`
+          : `<div class="rt2-num">${esc(e.codigo)}</div>`}<svg class="rt2-cb" data-cb="${esc(e.id)}"></svg></div>
       <div class="rt2-nombre">${esc(e.producto)}</div>
       <div class="rt2-fila rt2-3">
         <div class="rt2-celda"><span class="rt2-tit">CAJAS</span><span class="rt2-cant">${e.cajas}</span></div>
@@ -11836,7 +11887,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         <div class="rt2-celda rt2-linea"><span class="rt2-tit">CÓDIGO NUTRESA</span><span class="rt2-peq">${esc(e.codigoNutresa || '')}</span></div>
         <div class="rt2-celda rt2-linea"><span class="rt2-tit">RESPONSABLE</span><span class="rt2-peq">${esc(e.responsable)}</span></div>
       </div>
-    </div>`;
+    </div></div>`;
   }
 
   // Imprime uno o varios rótulos (cada uno con sus copias)
@@ -11844,7 +11895,9 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     lista = Array.isArray(lista) ? lista : [lista];
     const pr = $('print');
     pr.className = 'modo-rotulo ' + (tam === '10x15' ? 'rt-10x15' : 'rt-carta');
-    pr.innerHTML = lista.map(e => Array.from({ length: copias }, () => rotuloHtml(e)).join('')).join('');
+    // Estibas iguales (se crearon varias con la misma información) o varias copias del mismo rótulo:
+    // cada una dice su número de estiba. Un rótulo solo queda igual que siempre.
+    pr.innerHTML = lista.map(e => Array.from({ length: copias }, (x, i) => rotuloHtml(e, e.estibaN || (copias > 1 ? i + 1 : 0))).join('')).join('');
     let st = $('pagina');
     if (!st) { st = document.createElement('style'); st.id = 'pagina'; document.head.appendChild(st); }
     // Siempre horizontal: el rótulo llena la hoja
@@ -12833,7 +12886,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   const editable = el => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   const CAMPOS_COD = ['eanTxt', 'eanMini', 'raTxt', 'ingCod', 'rcProd', 'rcPendQ', 'cfQ', 'cpQ', 'invProd', 'invLug', 'prQ', 'bpQ', 'rtCod', 'ptEdQ', 'rcnCod', 'aeQ', 'rxScan', 'scan'];
   function codigoSinCampo(t) {
-    const id = CAMPOS_COD.find(k => $(k) && $(k).offsetParent !== null);
+    const id = CAMPOS_COD.find(k => $(k) && $(k).offsetParent !== null) || (vista === 'mapa' && $('modal').hidden ? 'scan' : '');   // en el Plano va al escaneo general
     if (!id) return toast('Código leído: ' + t + '. Abre la pantalla donde lo vas a usar.', 'error');
     camDestino = id;
     codigoLeido(t);
@@ -12860,10 +12913,17 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   document.addEventListener('input', ev => {
     const el = ev.target;
     if (!el || el.tagName !== 'INPUT' || !CAMPOS_COD.includes(el.id)) return;
-    if (ev.inputType && !/^insert(Text|CompositionText|FromPaste|ReplacementText)?$/.test(ev.inputType)) return;
+    if (el.id === 'rtCod' || el.id === 'rcnCod') return;   // Rotular: solo pasa a la cantidad cuando se da Enter (escribiendo o escogiendo de la lista no salta)
+    // El teclado del celular o de la radiofrecuencia (sugerencias, autocompletar, escoger de la lista) no es un lector:
+    // manda la palabra completa de una vez, pero es una persona escribiendo
+    if (ev.isComposing || /^insert(CompositionText|ReplacementText)$/.test(ev.inputType || '')) { lectorT.campo = null; return; }
+    if (ev.inputType && !/^insert(Text|FromPaste)?$/.test(ev.inputType)) return;
     const ahora = Date.now(), d = ev.data || '';
+    // Cuánto creció el campo con este cambio (algunos teclados de radiofrecuencia no dicen qué letra llegó)
+    const antes = Number(el.getAttribute('data-largo') || 0), crece = el.value.length - antes;
+    el.setAttribute('data-largo', el.value.length);
     if (lectorT.campo !== el || ahora - lectorT.ult > 70) { lectorT.campo = el; lectorT.n = 0; }
-    lectorT.n += d.length > 1 || !d ? 4 : 1;   // si escribe todo de una vez, también es lector
+    lectorT.n += d.length > 1 || (!d && crece > 1) ? 4 : 1;   // si llega todo de una vez, es el lector
     lectorT.ult = ahora;
     clearTimeout(lectorT.t);
     lectorT.t = setTimeout(() => {
@@ -13196,25 +13256,60 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (!p.ean2 || p.ean2 === ean) return { campo: 'ean2', txt: 'otro EAN (ya tiene el ' + p.codigoBarras + ')', antes: '' };
     return { campo: 'ean2', txt: 'otro EAN', antes: p.ean2 };
   }
-  function hojaEanNuevo(ean) {
-    ean = eanDeLectura(ean) || String(ean).replace(/\s+/g, '');
-    hojaCtx = { ean };
-    abrirModal(`<div class="fila-sb"><span class="h2">Código no registrado</span>${btnCerrar()}</div>
-      <span class="hoja-cod mt8">${ean.length === 14 ? 'Código de caja' : 'EAN'} <b>${esc(ean)}</b></span>
-      <span class="muted small">Este código de barras no está en ningún producto.</span>
-      ${puedeEan('plano') || puede('productos') ? `<div class="hoja-acc mt16">
-          ${puedeEan('plano') ? '<button class="btn btn-pri btn-xl" onclick="hojaEanAsignar()">Ponérselo a un producto</button>' : ''}
-          ${puede('productos') ? `<button class="btn btn-sec btn-xl" onclick="formProducto(false, '${esc(ean)}')">Crear producto nuevo</button>` : ''}</div>`
-        : '<p class="small mt16">Pídele a quien maneja los productos que lo agregue.</p>'}`);
-  }
-  // Desde Inventario (Ingresar o Contar): escanearon un EAN que no está → escoger de qué producto es, guardarlo y seguir contando
+  function hojaEanNuevo(ean) { return codigoNuevo(ean, null); }
+  // Desde Inventario, Cíclico o Recibidor: escanearon un código que no está → escoger qué es, guardarlo y seguir donde iba
   // opc: { dentro: códigos que se pueden escoger (ej. los del documento del recibo) }
   function eanNuevoEn(lectura, volverA, opc) {
-    const ean = eanDeLectura(lectura) || String(lectura).replace(/\s+/g, '');
-    if (!puedeEan(volverA === 'rcProd' ? 'recibidor' : 'inventario')) return toast(`El código ${ean} no está en ningún producto. Pídele a quien maneja los productos que lo agregue, o escanea el rótulo de la caja.`, 'error');
-    if (!$('modal').hidden && hojaCtx && hojaCtx.ean === ean) return;   // ya está abierto
-    hojaCtx = { ean, volverA, raw: String(lectura || '').trim(), dentro: opc && opc.dentro ? opc.dentro : null };
-    hojaEanAsignar();
+    // Recibidor: escoge directo de qué producto es (los del documento)
+    if (volverA === 'rcProd') {
+      const ean = eanDeLectura(lectura) || String(lectura).replace(/\s+/g, '');
+      if (!puedeEan('recibidor')) return toast(`El código ${ean} no está en ningún producto. Pídele a quien maneja los productos que lo agregue, o escanea el rótulo de la caja.`, 'error');
+      if (!$('modal').hidden && hojaCtx && hojaCtx.ean === ean) return;   // ya está abierto
+      hojaCtx = { ean, volverA, raw: String(lectura || '').trim(), dentro: opc && opc.dentro ? opc.dentro : null };
+      return hojaEanAsignar();
+    }
+    return codigoNuevo(lectura, volverA, opc);
+  }
+  // Qué permiso de EAN aplica según desde dónde se escaneó
+  const modEan = va => (va === 'rcProd' ? 'recibidor' : va ? 'inventario' : 'plano');
+  // Parece un código escrito o escaneado (no un nombre): letras y números sin espacios, con al menos un número
+  const pareceCodigo = t => /^[A-Za-z0-9-]{3,20}$/.test(String(t || '').trim()) && /\d/.test(String(t || ''));
+  // Código que no es de ningún producto (cámara, pistola o escrito): ¿es de un producto que ya existe o es un producto nuevo?
+  // volverA: dónde seguir después (null = Plano · 'ing' Ingresar · 'inv' contar · 'rc' reconteo · 'apc' agregar al cíclico)
+  function codigoNuevo(lectura, volverA, opc) {
+    const raw = String(lectura || '').trim(), ean = eanDeLectura(raw);
+    const cod = ean || raw.replace(/\s+/g, '');
+    if (!cod) return;
+    if (!$('modal').hidden && $('cnMarca') && hojaCtx && hojaCtx.ean === cod) return;   // ya está abierto
+    hojaCtx = { ean: cod, volverA: volverA || null, raw, dentro: opc && opc.dentro ? opc.dentro : null, nuevo: true, esEan: !!ean };
+    const asignar = !!ean && puedeEan(modEan(volverA)), crear = puede('productos');
+    const permisos = [ean ? `«Agregar o cambiar EAN (${modEan(volverA) === 'plano' ? 'Plano' : 'Inventario'})»` : '', '«Nuevo producto»'].filter(Boolean).join(' o ');
+    abrirModal(`<div class="fila-sb"><span class="h2" id="cnMarca">Código no registrado</span>${btnCerrar()}</div>
+      <span class="hoja-cod mt8">${ean ? (ean.length === 14 ? 'Código de caja' : 'EAN') : 'Código'} <b>${esc(cod)}</b></span>
+      <span class="muted small">${ean ? 'Este código de barras no está en ningún producto.' : 'No hay ningún producto con este código.'} ¿Qué es?</span>
+      ${asignar || crear ? `<div class="hoja-acc mt16">
+          ${asignar ? '<button class="btn btn-pri btn-xl" onclick="hojaEanAsignar()">Es de un producto que ya existe</button>' : ''}
+          ${crear ? `<button class="btn ${asignar ? 'btn-sec' : 'btn-pri'} btn-xl" onclick="codigoCrear()">Es un producto nuevo</button>` : ''}</div>
+          ${asignar ? '<span class="muted small mt8">Si ya existe, escoges el producto y se le guarda este código. Si es nuevo, lo creas con el código ya puesto.</span>' : ''}`
+        : `<p class="small mt16">No tienes permiso para registrar códigos. Pídele al administrador el permiso ${permisos}, o a quien maneja los productos que lo agregue.</p>`}
+      <button class="btn btn-sec btn-xl mt12" onclick="cerrarModal()">Cancelar</button>`);
+  }
+  // «Es un producto nuevo»: el formulario de Nuevo producto con el código ya puesto; al crearlo sigue donde iba
+  function codigoCrear() {
+    const c = hojaCtx; if (!c) return;
+    const caja = c.esEan && c.ean.length === 14;   // código de caja: se guarda como EAN de la caja, no como EAN del producto
+    const seguir = p => codigoSeguir(c.volverA, p.id, c.raw);
+    formProducto(false, c.esEan && !caja ? c.ean : '', !caja ? seguir : p => llamar('bdGuardarEan', { codigo: p.id, ean: c.ean, campo: 'ean14', usuario: ses.nombre })
+      .then(r => { ini.productos = r.productos; seguir(p); }).catch(e => { toast(e.message, 'error'); seguir(p); }), c.esEan ? '' : c.ean);
+  }
+  // Después de guardar el código o crear el producto: sigue en la pantalla donde se escaneó
+  function codigoSeguir(va, pid, raw) {
+    if (va === 'ing') { cerrarModal(); if ($('ingCod')) { $('ingCod').value = pid; ingProducto(pid, true); } return; }   // sigue contando ese producto
+    if (va === 'inv') { cerrarModal(); if ($('invProd')) { $('invProd').value = pid; invProdTexto(pid, true); } return; }
+    if (va === 'rc') { cerrarModal(); if ($('rcQ')) rcEscaneado(pid); return; }
+    if (va === 'apc') { agregarProdCicModal(); if ($('apcProd')) $('apcProd').value = pid + ' · ' + ((prodDe(pid) || {}).nombre || ''); return; }
+    if (va === 'rcProd') { cerrarModal(); if (rcAct && $('rxScan')) rxTrasEan(raw || pid); else if (rcAct) { rb = borradorNuevo(pid); guardarRb(); pintarRbForm(); } return; }
+    hojaProducto(prodDe(pid));
   }
   function hojaEanAsignar() {
     const ean = hojaCtx && hojaCtx.ean, va = hojaCtx && hojaCtx.volverA;
@@ -13225,7 +13320,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       ${hojaCtx.dentro ? '<span class="small mt4"><b>Salen solo los productos de este documento.</b></span>' : ''}
       <input id="eaQ" class="campo mt12" autocomplete="off" placeholder="Código o nombre" oninput="eanListaPintar()">
       <div id="eaLista" class="lista-bp mt8" role="list"></div>
-      ${va ? '<button class="btn btn-sec btn-xl mt12" onclick="cerrarModal()">Cancelar</button>' : `<button class="btn btn-sec btn-xl mt12" onclick="hojaEanNuevo('${esc(ean)}')">Volver</button>`}`);
+      ${hojaCtx.nuevo ? `<button class="btn btn-sec btn-xl mt12" onclick="codigoNuevo(hojaCtx.raw, hojaCtx.volverA, { dentro: hojaCtx.dentro })">Volver</button>` : '<button class="btn btn-sec btn-xl mt12" onclick="cerrarModal()">Cancelar</button>'}`);
     eanListaPintar();
     if (!('ontouchstart' in window)) $('eaQ').focus();
   }
@@ -13258,10 +13353,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       $('dlProductos').innerHTML = r.productos.map(x => `<option value="${esc(x.id + ' · ' + x.nombre)}">`).join('');
       if ($('prodLista')) $('prodLista').innerHTML = listaProdHtml();
       pitido(); toast(`${ean} guardado en ${pid} (${dest.campo === 'ean14' ? 'EAN de la caja' : dest.campo === 'ean2' ? 'otro EAN' : 'EAN del producto'})`, 'ok');
-      if (va === 'ing') { cerrarModal(); if ($('ingCod')) { $('ingCod').value = pid; ingProducto(pid, true); } return; }   // sigue contando ese producto
-      if (va === 'rc') { cerrarModal(); if ($('rcQ')) rcEscaneado(pid); return; }
-      if (va === 'rcProd') { cerrarModal(); if (rcAct && $('rxScan')) rxTrasEan(raw || pid); else if (rcAct) { rb = borradorNuevo(pid); guardarRb(); pintarRbForm(); } return; }
-      hojaProducto(prodDe(pid));
+      codigoSeguir(va, pid, raw);
     }).catch(e => { b.disabled = false; b.textContent = 'Guardar'; errForm(e.message); });
   }
   function rotuloAquiTexto(t) {
@@ -13293,7 +13385,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     }
     const prod = buscarProducto(String(txt).trim());
     if (prod) { pitido(); return hojaProducto(prod); }
-    if (pareceEan(txt)) return hojaEanNuevo(txt);
+    if (pareceEan(txt) || pareceCodigo(txt)) return codigoNuevo(txt, null);
     toast(`No se encontró el código ${cod}`, 'error');
   }
 
@@ -13902,7 +13994,9 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }/* ================= Configuración (jefe) ================= */
   const puedeErrores = () => puede('superadmin') || puede('ver_errores');
   function vistaConfig() {
-    const tabs = (puede('config') ? [['editor', 'Editor del plano'], ['lista', 'Zonas y filas'], ['codigos', 'Códigos y pasillos'], ['sedes', 'Sedes'], ['ajustes', 'Ajustes']] : [])
+    // El editor del plano y «Zonas y filas» se usan en el computador; en celular y tablet salen las demás pestañas
+    const enPc = window.innerWidth >= 1000;
+    const tabs = (puede('config') ? (enPc ? [['editor', 'Editor del plano'], ['lista', 'Zonas y filas']] : []).concat([['codigos', 'Códigos y pasillos'], ['sedes', 'Sedes'], ['ajustes', 'Ajustes']]) : [])
       .concat(puede('imprimir_codigos') ? [['imprimir', 'Imprimir etiquetas']] : [])
       .concat(puedeErrores() ? [['errores', 'Errores']] : []);
     if (!tabs.some(t => t[0] === cfgTab)) cfgTab = tabs[0][0];
@@ -14193,21 +14287,36 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     return { w, h };
   }
 
+  // Íconos de la barra del editor (líneas simples, toman el color del botón)
+  const edSvg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+  const ED_ICO = {
+    mover: edSvg('<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>'),
+    zona: edSvg('<rect x="4" y="5" width="16" height="14" rx="2"/>'),
+    fila: edSvg('<rect x="9" y="3" width="6" height="18" rx="1"/><path d="M9 8h6M9 13h6M9 18h6"/>'),
+    muro: edSvg('<path d="M5 19L19 5"/>'),
+    pasillo: edSvg('<path d="M7 3v18M17 3v18" stroke-dasharray="3 3"/><path d="M12 8v8M12 8l-2 2M12 8l2 2"/>'),
+    fondo: edSvg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.5"/>'),
+    excel: edSvg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>'),
+    deshacer: edSvg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>'),
+    rehacer: edSvg('<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/>')
+  };
   function vistaEditor() {
     if (window.innerWidth < 1000) return `<div class="card col gap8"><span class="h3">El editor del plano se usa en un computador</span>
-      <span class="muted">Ábrelo desde un PC para dibujar zonas y filas. Desde aquí puedes usar la pestaña «Zonas y filas».</span></div>`;
+      <span class="muted">Ábrelo desde un computador para dibujar o cambiar zonas y filas.</span></div>`;
     if (!ed || ed.sedeId !== ses.sedeId) edIniciar();
     const tecla = { mover: 1, zona: 2, fila: 3, muro: 4, pasillo: 5 };
-    const herr = (k, t, ayuda) => `<button class="ed-herr ${ed.herr === k ? 'on' : ''}" onclick="edHerr('${k}')" title="${ayuda} (tecla ${tecla[k]})">${t}</button>`;
+    const herr = (k, t, ayuda) => `<button class="ed-herr ${ed.herr === k ? 'on' : ''}" onclick="edHerr('${k}')" title="${ayuda} (tecla ${tecla[k]})" aria-pressed="${ed.herr === k}">${ED_ICO[k]}<span>${t}</span></button>`;
     return `<div class="ed">
       <div class="ed-barra">
-        <div class="fila gap4 wrap-f">${herr('mover', '✥ Mover y escoger', 'Toca algo para escogerlo y arrástralo para moverlo')}${herr('zona', '▭ + Zona', 'Arrastra en el dibujo para hacer el recuadro de la zona')}${herr('fila', '┃ + Fila', 'Traza la fila de punta a punta dentro de su zona')}${herr('muro', '╱ + Pared', 'Traza la pared o separación')}${herr('pasillo', '▤ + Pasillo', 'Arrastra en el dibujo para marcar el pasillo; después escoges sus filas')}</div>
-        <button class="ed-herr ${ed.fondoModo ? 'on' : ''}" onclick="edFondo()" title="Imagen del plano para calcar encima">🖼 Imagen de fondo</button>
-        <button class="ed-herr" onclick="edPlantilla()" title="Armar el plano desde un Excel, sin dibujar">📄 Desde Excel</button>
-        <div class="zoom" role="group" aria-label="Deshacer y rehacer"><button id="edUndo" onclick="edDeshacer()" title="Deshacer (Ctrl+Z)" ${ed.hist && ed.hist.length ? '' : 'disabled'}>↶ Deshacer</button><button id="edRedo" onclick="edRehacer()" title="Rehacer (Ctrl+Y)" ${ed.fut && ed.fut.length ? '' : 'disabled'}>↷ Rehacer</button></div>
-        <div class="zoom" role="group" aria-label="Zoom"><button onclick="edZoom(1 / 1.25)" aria-label="Alejar">−</button><button onclick="edZoom(0)">Ajustar</button><button onclick="edZoom(1.25)" aria-label="Acercar">+</button></div>
+        <div class="ed-grupo" role="group" aria-label="Herramientas">${herr('mover', 'Mover', 'Toca algo para escogerlo y arrástralo para moverlo')}${herr('zona', 'Zona', 'Arrastra en el dibujo para hacer el recuadro de la zona')}${herr('fila', 'Fila', 'Traza la fila de punta a punta dentro de su zona')}${herr('muro', 'Pared', 'Traza la pared o separación')}${herr('pasillo', 'Pasillo', 'Arrastra en el dibujo para marcar el pasillo; después escoges sus filas')}</div>
+        <span class="ed-sep" aria-hidden="true"></span>
+        <button class="ed-herr ed-suave ${ed.fondoModo ? 'on' : ''}" onclick="edFondo()" title="Imagen del plano para calcar encima">${ED_ICO.fondo}<span>Fondo</span></button>
+        <button class="ed-herr ed-suave" onclick="edPlantilla()" title="Armar el plano desde un Excel, sin dibujar">${ED_ICO.excel}<span>Excel</span></button>
+        <span class="ed-sep" aria-hidden="true"></span>
+        <div class="ed-grupo" role="group" aria-label="Deshacer y rehacer"><button id="edUndo" class="ed-herr ed-ico" onclick="edDeshacer()" title="Deshacer (Ctrl+Z)" aria-label="Deshacer" ${ed.hist && ed.hist.length ? '' : 'disabled'}>${ED_ICO.deshacer}</button><button id="edRedo" class="ed-herr ed-ico" onclick="edRehacer()" title="Rehacer (Ctrl+Y)" aria-label="Rehacer" ${ed.fut && ed.fut.length ? '' : 'disabled'}>${ED_ICO.rehacer}</button></div>
+        <div class="ed-grupo" role="group" aria-label="Zoom"><button class="ed-herr ed-ico" onclick="edZoom(1 / 1.25)" aria-label="Alejar" title="Alejar">−</button><button class="ed-herr" onclick="edZoom(0)" title="Ver todo el plano">Ajustar</button><button class="ed-herr ed-ico" onclick="edZoom(1.25)" aria-label="Acercar" title="Acercar">+</button></div>
         <span class="flex1"></span>
-        <span id="edEstado">${edEstadoHtml()}</span>
+        <span id="edEstado" class="ed-estado">${edEstadoHtml()}</span>
         <button id="edNo" class="btn btn-sec" onclick="edDescartar()" ${ed.cambios ? '' : 'disabled'}>Descartar</button>
         <button id="edOk" class="btn btn-pri" onclick="edGuardar()" ${ed.cambios ? '' : 'disabled'}>Guardar cambios</button>
       </div>
@@ -14537,19 +14646,9 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         <button class="btn btn-pri mt12" onclick="ed.fondoModo = false; pintarApp()">Listo, seguir dibujando</button>`;
     }
     if (!s) {
-      return `<span class="h3">Cómo armar el plano</span>
-        <ol class="ed-guia">
-          <li><b>Imagen de fondo</b> (si la tienes): súbela para calcar encima.</li>
-          <li><b>+ Zona</b>: arrastra en el dibujo para hacer el recuadro de cada zona.</li>
-          <li><b>+ Fila</b>: traza una fila de punta a punta, dentro de su zona, y dile cuántas posiciones y niveles tiene. Si las demás son iguales, usa <b>Crear filas iguales</b> y salen todas de una vez.</li>
-          <li><b>+ Pared</b>: traza las paredes o separaciones.</li>
-          <li><b>+ Pasillo</b>: arrastra sobre el pasillo y escoge sus filas (una o dos). Así cada producto dice en qué pasillo está.</li>
-          <li>Con <b>Mover y escoger</b> arrastras cualquier cosa, incluido el <b>nombre de la zona</b> para que no tape nada.</li>
-          <li>Toca <b>Guardar cambios</b>. Mientras no guardes, los demás siguen viendo el plano de antes.</li>
-        </ol>
-        <span class="muted small">Si un espacio no se puede usar (por ejemplo, un aire acondicionado), después de guardar tócalo en el plano y bloquéalo.</span>
-        <span class="muted small">¿Te equivocaste? <b>↶ Deshacer</b> (o <b>Ctrl+Z</b>) lo devuelve; <b>↷ Rehacer</b> (Ctrl+Y) lo vuelve a poner.</span>
-        <span class="muted small">Atajos: <b>Ctrl+Z</b> deshacer · <b>Ctrl+Y</b> rehacer · <b>Ctrl+D</b> duplicar · <b>Ctrl+C / Ctrl+V</b> copiar y pegar · <b>Supr</b> borrar · <b>flechas</b> mover poquito · <b>Esc</b> soltar · <b>1–5</b> herramientas · <b>Ctrl + rueda</b> acercar o alejar.</span>`;
+      return `<span class="h3">Nada escogido ${ayudaHtml('Cómo armar el plano: 1) Fondo (si tienes la imagen del plano) para calcar encima. 2) Zona: arrastra para hacer el recuadro de cada zona. 3) Fila: traza la fila de punta a punta dentro de su zona y dile cuántas posiciones y niveles tiene; si las demás son iguales, usa «Crear filas iguales». 4) Pared: traza paredes o separaciones. 5) Pasillo: arrastra sobre el pasillo y escoge sus filas. 6) Con Mover arrastras cualquier cosa, también el nombre de la zona. 7) Toca «Guardar cambios»: mientras no guardes, los demás ven el plano de antes. Atajos: Ctrl+Z deshacer · Ctrl+Y rehacer · Ctrl+D duplicar · Ctrl+C / Ctrl+V copiar y pegar · Supr borrar · flechas mover poquito · Esc soltar · 1–5 herramientas · Ctrl + rueda acercar o alejar.')}</span>
+        <span class="muted small">Toca una zona, fila, pared o pasillo para ver y cambiar sus datos. Para dibujar algo nuevo, escoge la herramienta arriba.</span>
+        <span class="muted small">Si un espacio no se puede usar (por ejemplo, un aire acondicionado), después de guardar tócalo en el plano y bloquéalo.</span>`;
     }
     if (s.k === 'zona') {
       const z = ed.zonas.find(x => x.id === s.id);
@@ -15111,6 +15210,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
      (los que tengan SAP, conteo o estén en el plano salen igual). Sin lista, se ven todos. */
   function cargarProdRegional() {
     if (!hayRegionales()) { ini.prodReg = null; return Promise.resolve(); }
+    // Los productos de la regional con la que se entró (cada regional tiene los suyos)
+    llamar('bdCatalogo', regionalAct()).then(l => {
+      if (!Array.isArray(l) || !l.length) return;
+      ini.productos = l; diMemo = null; diMemoVivo = null; if (typeof ptMemo !== 'undefined') ptMemo = null;
+      if ($('dlProductos')) $('dlProductos').innerHTML = ini.productos.filter(prodDeMiRegional).map(p => `<option value="${esc(p.id + ' · ' + p.nombre)}">`).join('');
+      if (pantalla === 'app') pintarApp();
+    }).catch(() => {});
     return llamar('bdProductosRegional', regionalAct()).then(l => {
       ini.prodReg = l && l.length ? new Set(l) : null;
       diMemo = null;
@@ -15326,16 +15432,16 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           <button class="btn btn-sal" onclick="borrarZona('${esc(z.id)}')">Eliminar</button>
         </div>
       </div>
-      ${racks.length ? `<div class="tabla"><table>
+      ${racks.length ? `<div class="tabla-wrap"><table class="tabla zc-tabla">
         <thead><tr><th>Rack</th><th>Código</th><th>Posiciones</th><th>Niveles</th><th></th></tr></thead>
         <tbody>${pg.filas.map(r => `<tr>
           <td class="fuerte">${esc(r.nombre)}</td>
           <td class="muted">${esc(r.id)}</td>
           <td>${r.posiciones - r.omitidas.length}${r.omitidas.length ? ` <span class="muted small">(${r.omitidas.length} quitadas)</span>` : ''}</td>
           <td>${resumenNiveles(r)}</td>
-          <td><div class="fila gap8"><button class="btn btn-sec" onclick="formRack('${esc(r.id)}')">Editar</button>
-            <button class="btn btn-sec" onclick="abrirRackModal('${esc(r.id)}')">Niveles</button>
-            <button class="btn btn-sec" onclick="pedirEtiquetasRack('${esc(r.id)}')">Etiquetas</button></div></td>
+          <td class="zc-acc"><div class="fila gap8"><button class="btn btn-sec btn-mini" onclick="formRack('${esc(r.id)}')">Editar</button>
+            <button class="btn btn-sec btn-mini" onclick="abrirRackModal('${esc(r.id)}')">Niveles</button>
+            <button class="btn btn-sec btn-mini" onclick="pedirEtiquetasRack('${esc(r.id)}')">Etiquetas</button></div></td>
         </tr>`).join('')}</tbody></table></div>${pg.barra}` : '<span class="muted small">Sin racks.</span>'}
     </section>`;
   }
@@ -15554,9 +15660,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
 
   // Crear producto. "desdeEntrada" = al terminar vuelve al formulario de entrada con el producto elegido
-  function formProducto(desdeEntrada, ean) {
+  // tras: qué hacer con el producto creado (ej. seguir contándolo) · codigo: código AFS ya puesto
+  function formProducto(desdeEntrada, ean, tras, codigo) {
     if (sinPermiso('productos')) return;
-    formProductoTras = ean ? (p => hojaProducto(p)) : null;
+    formProductoTras = typeof tras === 'function' ? tras : ean ? (p => hojaProducto(p)) : null;
     const escrito = desdeEntrada && $('fProd') ? $('fProd').value.trim() : '';
     const guardado = desdeEntrada ? { esp: $('fEsp') && $('fEsp').value, lote: $('fLote').value, venc: $('fVenc').value } : null;
     abrirModal(`
@@ -15579,6 +15686,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         <button id="npOk" class="btn btn-pri btn-xl">Crear</button>
       </div>`);
     if (ean) $('npCb').value = ean;
+    if (codigo) $('npCod').value = codigo;
     $('npNom').focus();
     formProductoOk = () => {
       const b = $('npOk');
@@ -16488,7 +16596,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
      · Completado (ya lo recontaron) · Cancelado (estuvo en un reconteo que se cerró sin recontarlo).
      «Mandar a reconteo» crea el reconteo de una vez, sin asignar a nadie: se abre y cada quien filtra por pasillo o rack. ----- */
   const RCP_EST = { PENDIENTE: ['Pendiente', 'amar'], PROCESO: ['En proceso', 'rc-inv'], COMPLETADO: ['Completado', 'ok'], CANCELADO: ['Cancelado', ''] };
-  const RCP_PRI = { 3: ['Crítico', 'venc'], 2: ['Media', 'porv'], 1: ['Baja', ''], 0: ['—', ''] };
+  // Ganancia (0.5): hay producto pero SAP está en 0 o no lo trae; no es ni crítico ni media
+  const RCP_PRI = { 3: ['Crítico', 'venc'], 2: ['Media', 'porv'], 1: ['Baja', ''], 0.5: ['Ganancia', 'ok'], 0: ['—', ''] };
   let rcpF = { est: 'PENDIENTE', q: '' }, rcpSel = new Set(), rcpMemo = null;
   // Lo que dio un reconteo para un producto: el picking recontado + lo demás que tenía cuando se mandó (aéreo, calidad, bloqueado)
   function totalReconteo_(cod, c, conteos) {
@@ -16518,7 +16627,12 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     a.filas.forEach(r => { porCod[r.cod] = r; });
     const v = d.filter(f => (f.difRc && (f.sap || f.planta)) || est[f.cod]).map(f => {   // todos los que tienen diferencia (con o sin cruce) y los que ya se mandaron
       const r = porCod[f.cod], c = costoUnit(f), imp = c === null ? null : f.difRc * c, x = est[f.cod];
-      const pri = !f.difRc ? 0 : r && r.alta ? 3 : imp !== null && Math.abs(imp) >= tol.valor / 10 ? 2 : 1;
+      // Prioridad con la tolerancia del Avance, esté contado o no: pasa el % frente a SAP o la plata → Crítico;
+      // la plata llega a la décima parte → Media; lo demás → Baja. Sin precio solo cuenta el %.
+      const sapT = Number(f.sapTotal) || 0, gan = !(sapT > 0) && f.difRc > 0;
+      const pct = sapT > 0 ? Math.abs(f.difRc) * 100 / sapT : 0;
+      const pasa = pct >= tol.pct || (imp !== null && Math.abs(imp) >= tol.valor);
+      const pri = !f.difRc ? 0 : gan ? 0.5 : pasa ? 3 : imp !== null && Math.abs(imp) >= tol.valor / 10 ? 2 : 1;
       return { f, cod: f.cod, imp, pri, e: x ? x.e : 'PENDIENTE', rc: x ? x.rc : null, cad: x ? x.cad : [] };
     }).sort((x, y) => y.pri - x.pri || Math.abs(y.imp || 0) - Math.abs(x.imp || 0) || Math.abs(y.f.difRc) - Math.abs(x.f.difRc));
     rcpMemo = { d, r: invRcs, l: cicLista, a, v };
@@ -16534,7 +16648,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (!invData || !(invData.sap || []).length) return '';
     if (invRcs === null) return '<section class="card"><div class="cargando">Cargando reconteos por producto…</div></section>';
     return `<section class="card col gap12">
-      <div class="fila-sb wrap-f gap8"><span class="h3">Reconteos por producto ${ayudaHtml('Todos los productos con diferencia contra SAP, tengan o no compensación (la diferencia ya viene con lo compensado). Marca los que quieres volver a contar y toca «Mandar a reconteo»: se crea el reconteo de una vez, sin asignar a nadie, y ahí cada quien filtra por pasillo o rack. «Conteo → reconteos» muestra lo que se contó y lo que dio cada reconteo; con 🕘 ves todo el historial del producto (también de inventarios anteriores). Nada de esto se borra. Prioridad: Crítico = pasa la tolerancia del Avance; Media = la diferencia vale más de la décima parte de esa plata; Baja = el resto.')}</span>
+      <div class="fila-sb wrap-f gap8"><span class="h3">Reconteos por producto ${ayudaHtml('Todos los productos con diferencia contra SAP, tengan o no compensación (la diferencia ya viene con lo compensado). Marca los que quieres volver a contar y toca «Mandar a reconteo»: se crea el reconteo de una vez, sin asignar a nadie, y ahí cada quien filtra por pasillo o rack. «Conteo → reconteos» muestra lo que se contó y lo que dio cada reconteo; con 🕘 ves todo el historial del producto (también de inventarios anteriores). Nada de esto se borra. Prioridad (esté contado o no): Crítico = la diferencia pasa el % frente a SAP o la plata de la tolerancia del Avance; Media = la diferencia vale la décima parte de esa plata o más; Baja = el resto (sin precio solo cuenta el %); Ganancia = hay producto pero SAP está en 0 o no lo trae.')}</span>
         ${soloVer ? '' : '<button class="btn btn-sec btn-mini" onclick="rcmAbrir()">＋ Marcar reconteo manual</button>'}</div>
       <div id="rcmCaja" hidden></div>
       <input id="rcpQ" class="campo" type="search" autocomplete="off" placeholder="Buscar producto (código Atlantic, Nutresa, EAN o nombre)" value="${esc(rcpF.q)}" oninput="rcpF.q=this.value; pagInicio('rcp'); rcpPintar()">
@@ -16672,33 +16786,21 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     ev.sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
     // Hoy (inventario en curso)
     const f = invData && invData._cerrado ? null : datosInvRc().find(y => y.cod === cod), act = invs.filter(x => x.estado === 'ABIERTO').pop() || (invData && invData.inventario);
-    // Resumen por inventario
-    const filasRes = invs.filter(x => x.estado === 'CERRADO').map(x => {
-      const nRc = (h.reconteos || []).filter(r => { if (r.eliminado) return false; const i = invDe(r.fecha); return i && i.id === x.id; }).length;
-      return `<tr><td><b>${esc(x.nombre)}</b><br><span class="muted small">cerrado ${x.cerrado ? fechaHora(x.cerrado) : '—'}</span></td>
-        ${x.fila === undefined ? '<td colspan="3" class="muted small">No se pudo leer (es muy viejo)</td>' : !x.fila ? '<td colspan="3" class="muted small">No estaba en ese inventario</td>'
-          : `<td class="num">${nn(x.fila.s)}</td><td class="num">${nn(x.fila.t)}</td><td class="num">${dif(x.fila.d)}</td>`}<td class="num">${nRc}</td></tr>`;
-    });
-    if (f) {
-      const nRc = (h.reconteos || []).filter(r => { if (r.eliminado) return false; const i = invDe(r.fecha); return !i || i.estado === 'ABIERTO'; }).length;
-      filasRes.push(`<tr class="sel"><td><b>${esc(act ? act.nombre || 'Inventario en curso' : 'Inventario en curso')}</b><br><span class="muted small">en curso (hoy)</span></td>
-        <td class="num">${nn(f.sapTotal)}</td><td class="num">${nn(f.plantaRc)}</td><td class="num">${dif(f.difRc)}</td><td class="num">${nRc}</td></tr>`);
-    }
-    let invAnt = null;
-    const filasEv = ev.map(e => {
-      const i = invDe(e.t), cab = i && (!invAnt || invAnt.id !== i.id) ? `<tr class="hp-inv"><td colspan="6">Inventario «${esc(i.nombre)}»${i.estado === 'ABIERTO' ? ' · en curso' : ''}</td></tr>` : '';
-      if (i) invAnt = i;
-      return `${cab}<tr class="${e.cierre ? 'hp-cierre' : ''}"><td class="small nowrap">${e.t ? fechaHora(e.t) : '—'}</td>
+    // Solo lo de ESTE inventario (el que se está viendo): desde que se abrió hasta que se cerró (o hasta hoy)
+    const C = invData && invData._cerrado, abierto = invs.filter(x => x.estado === 'ABIERTO').pop();
+    const ini = C ? C.inventario.desde : (abierto && abierto.creado) || (invData && invData.inventario && (invData.inventario.desde || invData.inventario.primer)) || null;
+    const fin = C ? C.inventario.hasta : null;
+    const dentro = t => !t || ((!ini || new Date(t) >= new Date(ini)) && (!fin || new Date(t) <= new Date(new Date(fin).getTime() + 60000)));
+    const evInv = ev.filter(e => !e.cierre && dentro(e.t));
+    const fC = C ? (C.foto && (C.foto.filas || []).find(y => y.c === cod)) : null;
+    const filasEv = evInv.map(e => `<tr><td class="small nowrap">${e.t ? fechaHora(e.t) : '—'}</td>
         <td class="${e.tachar ? 'hp-tachado' : ''}">${e.mal ? '<span class="txt-rojo">✗</span> ' : e.rc ? '<span class="txt-verde">✓</span> ' : e.pend ? '… ' : ''}${e.q}</td>
-        <td class="num">${nn(e.fis)}</td><td class="num">${nn(e.sap)}</td><td class="num">${e.d === undefined ? '' : dif(e.d)}</td><td class="small">${esc(e.por || '—')}</td></tr>`;
-    }).join('');
-    return `<span class="h3">Por inventario ${ayudaHtml('Cómo quedó el producto al cerrar cada inventario (SAP, lo físico y la diferencia) y cómo va hoy en el inventario en curso. Así comparas cuánto tenía en ese inventario y cuánto tiene ahora.')}</span>
-      <div class="tabla-wrap mt8"><table class="tabla"><thead><tr><th>Inventario</th><th class="num">SAP</th><th class="num">Físico</th><th class="num">Dif.</th><th class="num">Reconteos</th></tr></thead>
-        <tbody>${filasRes.join('') || '<tr><td colspan="5" class="muted small">Sin inventarios.</td></tr>'}</tbody></table></div>
-      ${f ? `<div class="info mt12"><span>Hoy: conteo <b>${f.contado || f.hayCal || f.hayBlo ? nInv(f.planta) : 'sin contar'}</b>${f.cruceAdj ? ` · compensado <b>${f.cruceAdj > 0 ? '+' : ''}${nInv(f.cruceAdj)}</b>` : ''}${f.rc ? ` · con el último reconteo <b>${nInv(f.plantaRc - (f.cruceAdj || 0))}</b>` : ''} · SAP <b>${nInv(f.sapTotal)}</b> · diferencia ${dif(f.difRc)}</span></div>` : ''}
-      <span class="h3 mt16">Todo lo que ha pasado ${ayudaHtml('En orden de fecha: cada vez que se mandó a reconteo (con lo que tenía en ese momento), lo que dio cada reconteo, las compensaciones (las eliminadas salen tachadas) y el cierre de cada inventario. Nada de esto se borra.')}</span>
-      ${ev.length ? `<div class="tabla-wrap mt8"><table class="tabla hp-tabla"><thead><tr><th>Fecha</th><th>Qué pasó</th><th class="num">Físico</th><th class="num">SAP</th><th class="num">Dif.</th><th>Quién</th></tr></thead><tbody>${filasEv}</tbody></table></div>`
-        : '<p class="muted small mt8">Todavía no se ha mandado a reconteo ni tiene compensaciones.</p>'}`;
+        <td class="num">${nn(e.fis)}</td><td class="num">${nn(e.sap)}</td><td class="num">${e.d === undefined ? '' : dif(e.d)}</td><td class="small">${esc(e.por || '—')}</td></tr>`).join('');
+    return `${f ? `<div class="info"><span>Hoy: conteo <b>${f.contado || f.hayCal || f.hayBlo ? nInv(f.planta) : 'sin contar'}</b>${f.cruceAdj ? ` · compensado <b>${f.cruceAdj > 0 ? '+' : ''}${nInv(f.cruceAdj)}</b>` : ''}${f.rc ? ` · con el último reconteo <b>${nInv(f.plantaRc - (f.cruceAdj || 0))}</b>` : ''} · SAP <b>${nInv(f.sapTotal)}</b> · diferencia ${dif(f.difRc)}</span></div>`
+        : fC ? `<div class="info"><span>Al cerrar el inventario: físico <b>${nInv(fC.t)}</b>${fC.cr ? ` (compensado ${fC.cr > 0 ? '+' : ''}${nInv(fC.cr)})` : ''} · SAP <b>${nInv(fC.s)}</b> · diferencia ${dif(fC.d)}</span></div>` : ''}
+      <span class="h3 mt16">Lo que pasó en este inventario ${ayudaHtml('Solo lo de este inventario, en orden de fecha: cada vez que se mandó a reconteo (con lo que tenía en ese momento), lo que dio cada reconteo y las compensaciones (las eliminadas salen tachadas). Para ver otros inventarios usa «Comparar inventarios».')}</span>
+      ${evInv.length ? `<div class="tabla-wrap mt8"><table class="tabla hp-tabla"><thead><tr><th>Fecha</th><th>Qué pasó</th><th class="num">Físico</th><th class="num">SAP</th><th class="num">Dif.</th><th>Quién</th></tr></thead><tbody>${filasEv}</tbody></table></div>`
+        : '<p class="muted small mt8">En este inventario no se ha mandado a reconteo ni tiene compensaciones.</p>'}`;
   }
 
   // Buscadores de producto de estas pantallas (se enlazan después de pintar)
@@ -16890,7 +16992,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const items = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
-      tc.items.forEach(it => { const s = String(it.str || '').trim(); if (s) items.push({ p, x: it.transform[4], y: it.transform[5], w: it.width || 0, s }); });
+      // Texto girado (factura en horizontal): se lee como si la hoja estuviera derecha
+      tc.items.forEach(it => { const s = String(it.str || '').trim(), t = it.transform; if (!s) return;
+        const gir = Math.abs(t[1]) > Math.abs(t[0]);
+        items.push({ p, x: gir ? (t[1] > 0 ? t[5] : -t[5]) : t[4], y: gir ? (t[1] > 0 ? -t[4] : t[4]) : t[5], w: it.width || 0, s }); });
     }
     return renglonesDe(items);
   }
@@ -16917,7 +17022,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // Unidad del documento → la de la app (KG, UND o CJ)
   function unidadDoc(u) {
     const x = sinTilde(String(u || '')).toUpperCase().trim();
-    if (/^(KG|KGS|KILO|KILOS|K)$/.test(x)) return 'KG';
+    if (/^(KG|KGS|KGM|KILO|KILOS|K)$/.test(x)) return 'KG';
+    if (x === 'NIU' || x === '94') return '';   // «unidad» de la factura electrónica: se usa la unidad de recibo del producto
     if (/^(UN|UND|UNIDAD|UNIDADES|U|EA|ST|PZ)$/.test(x)) return 'UND';
     return 'CJ';
   }
@@ -16936,6 +17042,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // Orden de compra de SAP (No. 45…)
   function leerOC(rs) {
     const todo = rs.map(r => r.txt).join('\n');
+    if (/FACTURA\s+ELECTR/i.test(todo)) return null;   // es una factura que trae el número de su OC
     const num = (todo.match(/No\.?\s*(4\d{9})/) || [])[1] || '';
     if (!num && !/ORDEN DE COMPRA|PURCHASE ORDER/i.test(todo)) return null;
     const iProv = rs.findIndex(r => /PROVEEDOR/i.test(r.txt));
@@ -17003,7 +17110,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       const s = r.items.map(i => i.s).join(' ').split(/\s+/);
       for (let k = 0; k < Math.min(3, s.length); k++) {
         const p = buscarProducto(s[k]);
-        if (!p || !/\d/.test(s[k])) continue;
+        if (!p || !/\d/.test(s[k]) || /^\d{1,3}$/.test(s[k])) continue;
         const resto = s.slice(k + 1);
         const iU = resto.findIndex((x, j) => /^(KG|KGS|UN|UND|CJ|CAJA|CAJAS|BTO|PAQ)$/i.test(x) && numDoc(resto[j + 1]) !== null);
         let cant = iU >= 0 ? numDoc(resto[iU + 1]) : null;
@@ -17015,11 +17122,138 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     return { tipo: 'FACTURA', info: {}, lineas };
   }
 
+  /* ----- Factura electrónica del proveedor (Alpina, Cárnicos, Red Cárnica…): número, fecha, proveedor y productos.
+     Los productos se leen por columnas: se buscan los títulos (código, descripción, cantidad, unidad, precio unitario)
+     y cada dato del renglón se pone en la columna que tiene encima. El código del proveedor se busca en Productos totales
+     (código Atlantic, Nutresa, EAN, EAN de caja o GS1-128); si no está, sale para corregirlo en la vista previa. ----- */
+  // Número de factura: 16,950.00 · 29.000,000000 · 1196.110000 · 16.456 · 2.00 · 0-
+  function numFac(t) {
+    t = String(t == null ? '' : t).replace(/\s/g, '').replace(/^\$/, '');
+    if (!t || !/^-?[\d.,]+-?$/.test(t)) return null;
+    const neg = /-/.test(t); t = t.replace(/-/g, '');
+    const c = t.lastIndexOf(','), d = t.lastIndexOf('.');
+    if (c >= 0 && d >= 0) t = c > d ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+    else if (c >= 0) t = /^\d{1,3}(,\d{3})+$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    const n = Number(t);
+    return isNaN(n) ? null : (neg ? -n : n);
+  }
+  const MESES_ = { ENE: 1, JAN: 1, FEB: 2, MAR: 3, ABR: 4, APR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8, AUG: 8, SEP: 9, SET: 9, OCT: 10, NOV: 11, DIC: 12, DEC: 12 };
+  function fechaFac(t) {
+    t = String(t || '');
+    let m = t.match(/(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    m = t.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/); if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    m = t.match(/([A-Za-z]{3})[ -](\d{1,2})[ -](\d{4})/); if (m && MESES_[m[1].toUpperCase()]) return `${m[3]}-${String(MESES_[m[1].toUpperCase()]).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    return '';
+  }
+  const NIT_ATLANTIC = '900040299';
+  const nitBase = t => String(t || '').replace(/[^\d-]/g, '').split('-')[0].replace(/\D/g, '').slice(0, 9);
+  // Lo que está debajo de un dato (mismo ancho) en los renglones siguientes
+  function debajoDe(rs, i, it, n, ok) {
+    for (let k = i + 1; k < Math.min(rs.length, i + 1 + n); k++) {
+      if (rs[k].p !== rs[i].p) break;
+      const c = rs[k].items.find(x => x.x < it.x + it.w + 40 && x.x + x.w > it.x - 40 && ok(x.s));
+      if (c) return c.s;
+    }
+    return '';
+  }
+  function leerFactura(rs) {
+    const todo = rs.map(r => r.txt).join('\n');
+    if (!/FACTURA\s+ELECTR/i.test(todo)) return null;
+    const info = { tipoDoc: 'FACTURA ELECTRÓNICA' };
+    // Número: junto a «FACTURA ELECTRÓNICA DE VENTA» (a la derecha o debajo)
+    const esNum = x => /^[A-Z]{0,5}-?\d{3,}(-\d+)?$/i.test(x) && nitBase(x) !== NIT_ATLANTIC && !/^45\d{8}$/.test(x);
+    for (let i = 0; i < rs.length && !info.numero; i++) {
+      for (const it of rs[i].items) {
+        if (!/FACTURA\s+ELECTR[OÓ]NICA\s+DE\s+VENTA/i.test(it.s) || /Representaci/i.test(it.s)) continue;
+        const resto = it.s.replace(/^.*DE\s+VENTA\s*:?\s*/i, '').trim().split(/\s+/)[0];
+        const der = rs[i].items.find(x => x.x > it.x + it.w - 2 && x.x < it.x + it.w + 260 && esNum(x.s.trim()));
+        info.numero = (resto && esNum(resto) ? resto : '') || (der ? der.s.trim() : '') || debajoDe(rs, i, it, 4, x => esNum(x.trim())).trim();
+        if (info.numero) break;
+      }
+    }
+    if (!info.numero) info.numero = ((todo.match(/FACTURA\s*(?:No\.?|N[°º.])\s*:?\s*([A-Z0-9-]{4,})/i) || [])[1]) || '';
+    // Fecha de la factura
+    for (let i = 0; i < rs.length && !info.fechaFactura; i++) {
+      const it = rs[i].items.find(x => /FECHA\s*(DE\s*)?(FACTURA|GENERACI|EMISI|EXPEDICI)/i.test(x.s));
+      if (!it) continue;
+      const desde = rs[i].txt.slice(rs[i].txt.indexOf(it.s));
+      info.fechaFactura = fechaFac(desde) || fechaFac(debajoDe(rs, i, it, 3, x => !!fechaFac(x)));
+    }
+    if (!info.fechaFactura) info.fechaFactura = fechaFac(todo);   // la fecha de ingreso es la de hoy (la que se escoge)
+    // Proveedor: el primer NIT que no es el de Atlantic ni el del proveedor tecnológico, y el nombre que va con ese NIT
+    for (const m of todo.matchAll(/NIT\.?\s*:?\s*([\d.]{7,}\s*-?\s*\d?)/gi)) {
+      const antes = todo.slice(Math.max(0, m.index - 90), m.index);
+      if (nitBase(m[1]) === NIT_ATLANTIC || /tecnol|software|recaudo|carvajal/i.test(antes)) continue;
+      info.nit = nitBase(m[1]); break;
+    }
+    if (info.nit) {
+      // «… FACTURA IMPRESA POR ALIMENTOS CÁRNICOS S.A.S.» → «ALIMENTOS CÁRNICOS S.A.S.» (las últimas palabras, sin números)
+      const empresa = t => { let x = String(t || '').replace(/[\s,:-]+$/, '').trim().split(/\bPOR\b|:/i).pop().trim();
+        const w = x.split(/\s+/); let k = w.length; while (k > 0 && w.length - k < 6 && !/\d/.test(w[k - 1])) k--; x = w.slice(k).join(' ');
+        return /(S\.?\s?A\.?\s?S\.?|S\.\s?A\.?|LTDA\.?|SAS)$/i.test(x) && /[A-Z]{3}/i.test(x) && !/ATLANTIC/i.test(x) ? x : ''; };
+      for (let i = 0; i < rs.length && !info.proveedor; i++) {
+        const k = rs[i].items.findIndex(x => /NIT/i.test(x.s) && nitBase((x.s.match(/NIT\.?\s*:?\s*([\d.\s-]{7,})/i) || [])[1]) === info.nit);
+        if (k < 0) continue;
+        const it = rs[i].items[k], enItem = it.s.slice(0, it.s.search(/NIT/i));
+        const izq = rs[i].items.slice(0, k).filter(x => x.x > it.x - 420).map(x => x.s).join(' ');
+        info.proveedor = empresa(enItem) || empresa(izq) || (i > 0 ? empresa(rs[i - 1].txt) : '');
+      }
+      // En la lista de proveedores: por el NIT o por el nombre (sin S.A.S., puntos ni tildes)
+      const base = t => sinTilde(String(t || '')).toUpperCase().replace(/\b(S\.?\s?A\.?\s?S\.?|S\.\s?A\.?|SAS|LTDA\.?)\s*\w?$/, '').replace(/[^A-Z0-9]/g, '');
+      const enLista = provLista && (provLista.find(p => p.nit && nitBase(p.nit) === info.nit)
+        || (info.proveedor && provLista.find(p => base(p.nombre) && (base(p.nombre) === base(info.proveedor) || base(p.nombre).indexOf(base(info.proveedor)) === 0 || base(info.proveedor).indexOf(base(p.nombre)) === 0))));
+      if (enLista) info.proveedor = enLista.nombre;
+    }
+    const oc = todo.match(/\b(45\d{8})\b/); if (oc) info.oc = oc[1];
+    // Títulos de las columnas: el renglón con «Descripción» y, cerca, el de «Cantidad»
+    const sinDatos = r => !r.items.some(x => /\d{3,}/.test(x.s));
+    let cols = null, pagCols = 0;
+    const lineas = [];
+    const titulosEn = i => {
+      const r = rs[i], cerca = rs.filter((x, k) => x.p === r.p && Math.abs(x.y - r.y) <= 32 && sinDatos(x) && (k >= i - 3 && k <= i + 3));
+      const its = cerca.flatMap(x => x.items).filter(x => !/^\d/.test(x.s));
+      if (!its.some(x => /^CANT|TOTAL\s*U/i.test(x.s))) return null;
+      return its.map(x => ({ x: x.x, w: Math.max(x.w, 8), s: x.s.trim() }));
+    };
+    const tipoCol = s => /^TOTAL\s*U/i.test(s) ? 'cantT' : /^CANT/i.test(s) ? 'cant' : /DESCRIP/i.test(s) ? 'desc' : /^(U\/M|UM|U\.M\.?|UND|UNIDAD|UN)$/i.test(s) ? 'um'
+      : /UNITARIO|^PRECIO/i.test(s) ? 'precio' : /^(C[OÓ]D(IGO)?(\s*(ITEM|PRODUCTO|ART[IÍ]CULO))?|REFERENCIA|REF\.?|MATERIAL|ITEM|EAN|PLU)$/i.test(s) ? 'cod' : '';
+    for (let i = 0; i < rs.length; i++) {
+      const r = rs[i];
+      if (/DESCRIP/i.test(r.txt) && sinDatos(r)) { const t = titulosEn(i); if (t) { cols = t.map(c => Object.assign(c, { k: tipoCol(c.s) })); pagCols = r.p; } continue; }
+      if (!cols || r.p !== pagCols) continue;
+      if (/^(TOTAL|SUBTOTAL|OBSERVACIONES|VALOR BRUTO)/i.test(r.txt)) continue;
+      // Cada dato va a la columna que tiene encima (o la más cercana)
+      const colDe = it => {
+        let mejor = null, dm = Infinity;
+        cols.forEach(c => {
+          const sola = it.x < c.x + c.w && it.x + it.w > c.x ? 0 : Math.min(Math.abs(it.x - (c.x + c.w)), Math.abs(c.x - (it.x + it.w)));
+          const d = sola * 4 + Math.abs((it.x + it.w / 2) - (c.x + c.w / 2)) / 10 + (c.k ? 0 : 0.5);   // empate: gana la columna conocida
+          if (d < dm) { dm = d; mejor = c; }
+        });
+        return mejor ? mejor.k : '';
+      };
+      const por = {};
+      r.items.forEach(it => { const k = colDe(it); (por[k] = por[k] || []).push(it.s.trim()); });
+      const cod = ((por.cod || []).join(' ').split(/\s+/).find(x => /^[A-Za-z]{0,3}\d{3,14}$/.test(x)) || '');
+      const cant = numFac((por.cantT || por.cant || [])[0]);
+      if (!cod || !(cant > 0)) continue;
+      const um = (por.um || [])[0] || '';
+      // Descripción: el texto con letras del renglón (puede quedar corrido hacia la columna del código)
+      const desc = r.items.map(x => x.s.trim()).filter(x => x !== um && /[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}/.test(x) && !/^[A-Za-z]{0,3}\d{3,14}$/.test(x)).join(' ');
+      lineas.push({ codigo: cod, descripcion: desc.replace(/^\d+\.\s*/, ''), cantidad: +cant.toFixed(3),
+        unidad: um ? unidadDoc(um) : '', unidadDoc: um || undefined, valorUnitario: numFac((por.precio || [])[0]), valorTotal: null });
+    }
+    return { tipo: 'FACTURA', info, lineas };
+  }
+
   // Lee un PDF y dice qué es y qué trae
   async function leerDocumentoPdf(archivo) {
     const rs = await leerPdfRenglones(archivo);
     if (!rs.length) throw new Error('El PDF no tiene texto (puede ser una foto escaneada). Carga el Excel o pega el texto.');
-    return leerOC(rs) || leerTraslado(rs) || leerGenerico(rs);
+    const fac = leerFactura(rs);
+    if (fac && fac.lineas.length) return fac;
+    return leerOC(rs) || leerTraslado(rs) || (fac && Object.assign(leerGenerico(rs), { info: fac.info })) || leerGenerico(rs);
   }
 
   /* ----- Ventana «Nuevo recibo»: 1) Crear con  2) documento  3) vista previa que se puede corregir ----- */
@@ -17054,7 +17288,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         <div class="col gap8 nr-izq">
           ${doc === 'LIBRE' ? '<div class="info"><span class="small">Sin documento: la tabla empieza vacía y se llena con lo que vayas escaneando. Se puede recibir cualquier producto de Productos totales.</span></div>' : `
           <label for="nrArch" class="nr-subir" role="button" tabindex="0"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg><b>Carga ${nrSap(doc) ? 'la OC o el traslado' : 'la factura'}</b>
-            <span class="small muted">PDF de SAP, Excel o CSV</span></label>
+            <span class="small muted">${nrSap(doc) ? 'PDF de SAP, Excel o CSV' : 'PDF de la factura electrónica, Excel o CSV'}</span></label>
           <input id="nrArch" type="file" accept=".pdf,.xlsx,.xls,.csv" class="oculto" onchange="nrArchivo(this)">
           ${nr.archivo ? `<div class="nr-arch"><span class="nr-ext">${esc((nr.archivo.split('.').pop() || '').toUpperCase().slice(0, 4))}</span>
             <span class="col flex1" style="min-width:0"><b class="small">${esc(nr.archivo)}</b><span class="small ${nr.estado === 'error' ? 'txt-rojo' : nr.estado === 'leyendo' ? 'muted' : 'txt-verde'}">${esc(nr.estadoTxt || '')}</span></span></div>` : ''}
@@ -17076,7 +17310,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         <button class="btn btn-sec" onclick="${doc ? 'nrDoc(\'\')' : 'cerrarModal()'}">${doc ? 'Atrás' : 'Cancelar'}</button>
         ${doc ? `<button id="nrOk" class="btn btn-pri" onclick="nrCrear()" ${(doc !== 'LIBRE' && !nr.lineas.length) || nrBloqueo() ? 'disabled' : ''}>Crear y empezar a recibir</button>` : ''}
       </div>`, 'modal-ancho');
-    const pv = $('nfProv'); if (pv && doc !== 'TRASLADO') { pv.addEventListener('input', () => { nr.proveedor = pv.value; }); pv.addEventListener('change', () => { nr.proveedor = pv.value; if (doc === 'FACTURA') nrRevisarYa(); }); }
+    const pv = $('nfProv'); if (pv && doc === 'FACTURA' && nr.proveedor) provRevisar('nfProv');   // leído de la factura: avisa si no está en la lista
+    if (pv && doc !== 'TRASLADO') { pv.addEventListener('input', () => { nr.proveedor = pv.value; }); pv.addEventListener('change', () => { nr.proveedor = pv.value; if (doc === 'FACTURA') { nrRevisarYa(); nrReMapear(); } }); }
   }
   function nrDoc(k) {
     if (k === 'LIBRE' && !puede('rc_ciego')) return errForm('Para crear un recibo LIBRE hace falta el permiso «Recibo ciego».');
@@ -17131,17 +17366,59 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       <div class="tabla-wrap nr-tabla"><table class="tabla"><thead><tr><th>Código</th><th>Producto</th><th class="num">Cantidad</th><th>Und</th><th></th></tr></thead>
       <tbody>${nr.lineas.map((l, i) => { const p = prodDe(l.codigo), mal = !p || !(l.cantidad > 0); return `<tr class="${mal ? 'nr-mal' : ''}">
         <td><input class="campo nr-in" value="${esc(l.codigo)}" aria-label="Código del renglón ${i + 1}" onchange="nrCambiar(${i}, 'codigo', this.value)"></td>
-        <td class="small">${p ? esc(p.nombre) : `<span class="txt-rojo">No existe en Productos totales</span>${l.descripcion ? `<br><span class="muted">${esc(l.descripcion)}</span>` : ''}`}</td>
+        <td class="small">${p ? esc(p.nombre) + (l.codigoDoc && l.codigoDoc !== l.codigo ? `<br><span class="muted">Código del proveedor ${esc(l.codigoDoc)}${l.cambiado ? ' · se guarda al crear' : l.deMapa ? ' · ya guardado' : ''}</span>` : '') : `<span class="txt-rojo">No existe en Productos totales</span>${l.descripcion ? `<br><span class="muted">${esc(l.descripcion)}</span>` : ''}
+          <br><button type="button" class="link small" onclick="nrEscoger(${i})">Escoger el producto</button>`}</td>
         <td class="num"><input class="campo nr-in nr-num" type="number" inputmode="decimal" step="any" min="0" value="${l.cantidad == null ? '' : l.cantidad}" aria-label="Cantidad del renglón ${i + 1}" onchange="nrCambiar(${i}, 'cantidad', this.value)"></td>
         <td><select class="campo nr-in" aria-label="Unidad del renglón ${i + 1}" onchange="nrCambiar(${i}, 'unidad', this.value)">${[['CJ', 'Cj'], ['UND', 'Und'], ['KG', 'Kg']].map(([v, t]) => `<option value="${v}" ${l.unidad === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
         <td><button class="icono icono-claro" aria-label="Quitar el renglón ${i + 1}" onclick="nr.lineas.splice(${i}, 1); pintarNr()">${ICONOS.cerrar}</button></td></tr>`; }).join('')}</tbody></table></div>
       <button class="link" style="align-self:flex-start" onclick="nr.lineas.push({ codigo: '', cantidad: null, unidad: 'CJ' }); pintarNr()">+ Agregar renglón</button>
       ${malos ? `<div class="alerta-fefo"><b>${malos} renglón${malos === 1 ? '' : 'es'} por corregir:</b> el código no existe o falta la cantidad. Corrígelo o quítalo para poder crear el recibo.</div>` : ''}`;
   }
+  // Código del proveedor que no está: escoger de qué producto es. Si es un EAN, se puede guardar en el producto
+  // para que la próxima factura lo reconozca sola.
+  let nrEsc = null;
+  function nrEscoger(i) {
+    const l = nr.lineas[i]; if (!l) return;
+    const ean = typeof eanDeLectura === 'function' ? eanDeLectura(l.codigo) : '';
+    nrEsc = { i, ean: ean && /^\d{8,14}$/.test(String(l.codigo).trim()) ? ean : '' };
+    abrirModal(`<div class="fila-sb"><span class="h2">¿Qué producto es?</span><button class="icono icono-claro" onclick="pintarNr()" aria-label="Volver">${ICONOS.cerrar}</button></div>
+      <span class="small mt8">En la factura: <b>${esc(l.codigo)}</b>${l.descripcion ? ' · ' + esc(l.descripcion) : ''}${l.cantidad ? ` · ${nInv(l.cantidad)} ${esc(l.unidadDoc || '')}` : ''}</span>
+      <input id="nrQ" class="campo mt12" autocomplete="off" placeholder="Código Atlantic, Nutresa o nombre" oninput="nrEscPintar()">
+      <div id="nrEscL" class="lista-bp mt8" role="list"></div>
+      ${nrEsc.ean && puedeEan('recibidor') ? `<label class="fila gap8 small mt8"><input id="nrGuardaEan" type="checkbox" checked> Guardar el código ${esc(nrEsc.ean)} en el producto (la próxima vez sale solo)</label>` : ''}
+      <button class="btn btn-sec btn-xl mt12" onclick="pintarNr()">Volver</button>`);
+    const pal = sinTilde(String(l.descripcion || '')).split(/\s+/).filter(w => w.length >= 4 && !/\d/.test(w)).slice(0, 2).join(' ');
+    $('nrQ').value = pal; nrEscPintar();
+    if (!('ontouchstart' in window)) $('nrQ').focus();
+  }
+  function nrEscPintar() {
+    const q = $('nrQ').value.trim(), l = q ? buscarProductos(q, 20, null, true) : [];
+    $('nrEscL').innerHTML = l.length ? l.map(p => `<button class="bp-item" onclick="nrEscOk('${esc(p.id)}')"><span class="col flex1 gap4" style="min-width:0">
+        <span class="nombre">${esc(p.nombre)}</span><span class="muted small">Atlantic <b>${esc(p.id)}</b> · Nutresa ${esc(p.codigoNutresa || '—')}${p.codigoBarras ? ' · EAN ' + esc(p.codigoBarras) : ''}</span></span></button>`).join('')
+      : `<p class="muted small">${q ? 'No hay productos con eso.' : 'Escribe el código o el nombre.'}</p>`;
+  }
+  async function nrEscOk(pid) {
+    const x = nrEsc, l = x && nr.lineas[x.i], p = prodDe(pid); if (!l || !p) return;
+    const viejo = l.codigo;
+    if (x.ean && $('nrGuardaEan') && $('nrGuardaEan').checked) {
+      try {
+        const r = await llamar('bdGuardarEan', { codigo: pid, ean: x.ean, campo: eanDestino(p, x.ean).campo, usuario: ses.nombre });
+        ini.productos = r.productos; toast(`${x.ean} guardado en ${pid}`, 'ok');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+    // El mismo código en otros renglones también es ese producto
+    nr.lineas.forEach(y => { if (y === l || (!prodDe(y.codigo) && String(y.codigo).trim() === String(viejo).trim())) {
+      y.codigo = pid; y.cambiado = true; if (!y.unidadPuesta && !(y.docLinea && unidadDoc(y.docLinea.unidadDoc))) y.unidad = umRecibo(p); } });   // la unidad de la factura (kg, und) se respeta
+    nrEsc = null; pintarNr();
+  }
   function nrCambiar(i, k, v) {
     const l = nr.lineas[i]; if (!l) return;
     if (k === 'cantidad') l.cantidad = numDoc(v);
-    else if (k === 'codigo') { const p = buscarProducto(String(v).trim()); l.codigo = p ? p.id : String(v).trim(); if (p && !l.unidadPuesta) l.unidad = l.unidad || umRecibo(p); }
+    else if (k === 'codigo') {
+      const p = buscarProducto(String(v).trim().split(' · ')[0]) || buscarProducto(String(v).trim());
+      l.codigo = p ? p.id : String(v).trim(); if (p && !l.unidadPuesta) l.unidad = l.unidad || umRecibo(p);
+      if (p && l.codigoDoc) { l.cambiado = true; nr.lineas.forEach(y => { if (y !== l && y.codigoDoc === l.codigoDoc && !prodDe(y.codigo)) { y.codigo = p.id; y.cambiado = true; } }); }
+    }
     else { l.unidad = v; l.unidadPuesta = true; }
     pintarNr();
   }
@@ -17153,11 +17430,26 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     nr.archivo = f.name; nr.estado = 'leyendo'; nr.estadoTxt = 'Leyendo…'; pintarNr();
     try {
       const r = /\.pdf$/i.test(f.name) ? await leerDocumentoPdf(f) : await nrLeerExcel(f);
+      if (r.tipo === 'FACTURA') r.mapa = await nrMapaDe((r.info || {}).nit, (r.info || {}).proveedor || nr.proveedor);
       nrAplicar(r);
     } catch (e) { nr.estado = 'error'; nr.estadoTxt = e.message; pintarNr(); }
   }
+  // Códigos del proveedor ya aprendidos: { código de la factura: código Atlantic }
+  async function nrMapaDe(nit, proveedor) {
+    if (!nit && !String(proveedor || '').trim()) return {};
+    try { return (await llamar('bdCodigosProveedor', { nit: nit || '', proveedor: proveedor || '' })) || {}; } catch (e) { return {}; }
+  }
+  // Escogieron o cambiaron el proveedor a mano: se vuelven a buscar sus códigos (sin tocar lo que ya corrigieron)
+  async function nrReMapear() {
+    if (!nr || nr.doc !== 'FACTURA' || !nr.lineas.length) return;
+    const pv = nr.proveedor, mapa = await nrMapaDe((nr.info || {}).nit, pv);
+    if (!nr || nr.proveedor !== pv) return;
+    let n = 0;
+    nr.lineas.forEach(l => { const c = l.codigoDoc && mapa[l.codigoDoc]; if (c && prodDe(c) && !l.cambiado && l.codigo !== c) { l.codigo = c; l.deMapa = true; n++; } });
+    if (n) pintarNr();
+  }
   function nrAplicar(r) {
-    const info = r.info || {};
+    const info = r.info || {}, mapa = r.mapa || {};
     // Si el documento es de otro tipo (un 46… escogido como OC, por ejemplo), se cambia solo
     // OC / traslado: el documento dice cuál es (y si se escogió FACTURA pero es de SAP, también se cambia)
     if (r.tipo === 'TRASLADO' && nr.doc !== 'TRASLADO') { if (!nrSap(nr.doc)) toast('Es un traslado de SAP (46…): lo cambié a OC / TRASLADO', 'ok'); nr.doc = 'TRASLADO'; }
@@ -17172,8 +17464,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const m = {};
     nr.lineas = [];
     (r.lineas || []).forEach(l => {
-      const p = buscarProducto(String(l.codigo || '').trim());
-      const cod = p ? p.id : String(l.codigo || '').trim();
+      const codDoc = String(l.codigo || '').trim();
+      // Primero lo que ya se aprendió de este proveedor (manda sobre la búsqueda por EAN o código Nutresa)
+      const pm = mapa[codDoc] && prodDe(mapa[codDoc]);
+      const p = pm || buscarProducto(codDoc);
+      const cod = p ? p.id : codDoc;
       const linea = { almacen: l.almacen || undefined, unidadDoc: l.unidadDoc || undefined, descripcion: l.descripcion || undefined, centroOrigen: l.centroOrigen || undefined };
       if (m[cod] && p) {
         const x = m[cod];
@@ -17181,7 +17476,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         if (l.valorTotal != null) x.valorTotal = +((x.valorTotal || 0) + l.valorTotal).toFixed(2);
         return;
       }
-      const x = { codigo: cod, descripcion: l.descripcion || '', cantidad: l.cantidad, unidad: l.unidad || (p ? umRecibo(p) : 'CJ'),
+      const x = { codigo: cod, codigoDoc: r.tipo === 'FACTURA' ? codDoc : undefined, deMapa: !!pm, descripcion: l.descripcion || '', cantidad: l.cantidad, unidad: l.unidad || (p ? umRecibo(p) : 'CJ'),
         valorUnitario: l.valorUnitario == null ? null : l.valorUnitario, valorTotal: l.valorTotal == null ? null : l.valorTotal, docLinea: linea };
       m[cod] = x; nr.lineas.push(x);
     });
@@ -17253,7 +17548,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           valorUnitario: l.valorUnitario, valorTotal: l.valorTotal, docLinea: l.docLinea })) });
         r = res.rec;
       }
+      const aprender = doc === 'FACTURA' ? nr.lineas.filter(l => l.cambiado && l.codigoDoc && l.codigoDoc !== l.codigo && prodDe(l.codigo))
+        .map(l => ({ externo: l.codigoDoc, codigo: l.codigo, descripcion: l.descripcion || '' })) : [];
+      const provAp = { nit: (nr.info || {}).nit || '', proveedor: nr.proveedor };
       nr = null; rcAct = r; rcLista = null; rcEdit = null;
+      if (aprender.length) llamar('bdGuardarCodigosProveedor', Object.assign(provAp, { filas: aprender, usuario: ses.nombre }))
+        .then(n => { if (n) toast(`Quedaron guardados ${n} código${n === 1 ? '' : 's'} de ${provAp.proveedor}: la próxima factura ya los reconoce`, 'ok'); })
+        .catch(e => toast(e.message, 'error'));
       cerrarModal(); pintarApp(); window.scrollTo(0, 0);
       toast(`${{ OC: 'OC', TRASLADO: 'Traslado', FACTURA: 'Factura', LIBRE: 'Recibo libre' }[doc]} ${r.factura} creado: empieza a escanear`, 'ok');
     } catch (e) { errForm(e.message); b.disabled = false; b.textContent = 'Crear y empezar a recibir'; }
@@ -17333,14 +17634,22 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
   // Producto por GTIN: igual al EAN guardado, o el mismo artículo con otro indicador (GTIN-14 de la caja ↔ EAN-13)
   function prodPorGtin(gtin) {
-    const g = String(gtin || '').replace(/^0+/, ''), base = String(gtin || '').padStart(14, '0').slice(1, 13);
-    // Primero el que tenga ese código como GS1-128; si no, por los EAN
-    const exacto = ini.productos.find(p => p.gs1 && String(p.gs1).replace(/^0+/, '') === g);
+    const s = String(gtin || '').replace(/\s/g, ''), g = s.replace(/^0+/, '');
+    if (!g) return null;
+    const limpio = e => String(e || '').replace(/\s/g, '').replace(/^0+/, '');
+    // Primero el que tenga ese código como GS1-128; después cualquiera de sus códigos, exacto
+    const exacto = ini.productos.find(p => p.gs1 && limpio(p.gs1) === g)
+      || ini.productos.find(p => [p.codigoBarras, p.ean2, p.ean14].some(e => e && limpio(e) === g));
     if (exacto) return exacto;
+    // Código de caja (14 números que no empiezan en 0, ej. el (01) de una etiqueta GS1-128): lleva adentro
+    // los 12 primeros números del EAN del producto. Un EAN de producto (13 números) solo se reconoce exacto.
+    const s14 = s.padStart(14, '0');
+    if (s.length !== 14 || s14[0] === '0') return null;
+    const base = s14.slice(1, 13);
     return ini.productos.find(p => [p.codigoBarras, p.ean2, p.ean14, p.gs1].some(e => {
-      if (!e) return false; const x = String(e).replace(/\s/g, '');
-      return x.replace(/^0+/, '') === g || (x.length === 13 && x.slice(0, 12) === base) || (x.length === 14 && x.slice(1, 13) === base);
-    }));
+      if (!e) return false; const x = String(e).replace(/\s/g, '').padStart(14, '0');
+      return x.length === 14 && x.slice(1, 13) === base;
+    })) || null;
   }
 
   /* ----- Borrador de lo que se está recibiendo (se guarda en el equipo por si se recarga) ----- */
@@ -18445,4 +18754,223 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   function p3glHover(cel) {
     const id = cel ? p3gl.picks.indexOf(cel) : 0;
     p3gl.hoverId = id > 0 ? id : 0;
+  }/* ================= Base general (solo superadmin) =================
+     Los productos de todas las regionales en una sola tabla: una fila por producto, con total, calidad y bloqueado
+     sumados de todas las regionales. Si las regionales tienen un dato distinto (EAN, Nutresa, almacén…) se ven los
+     valores y se marca. «Ver» muestra el detalle por regional y por sede, y desde ahí se le manda un aviso a la
+     regional para que lo revise (el sistema no cambia nada solo). */
+  let bg = null, bgCargando = false;
+  const bgF = { q: '', dif: false, cant: false };
+  // Datos que se comparan entre regionales (y su nombre en pantalla)
+  const BG_CAMPOS = [['codigoNutresa', 'Cód. Nutresa'], ['codigoBarras', 'EAN'], ['ean2', 'Otro EAN'], ['ean14', 'EAN de la caja'], ['gs1', 'GS1-128'],
+    ['nombre', 'Nombre'], ['undPorCaja', 'Und / cj'], ['unidadMedida', 'Unidad'], ['equivKg', 'Equiv Kg'], ['umProveedor', 'UM proveedor'],
+    ['categoria', 'Categoría'], ['subcategoria', 'Subcategoría'], ['largo', 'Largo'], ['ancho', 'Ancho'], ['alto', 'Alto']];
+  const BG_AVISO = ['codigoBarras', 'ean2', 'ean14', 'gs1', 'codigoNutresa', 'nombre', 'undPorCaja', 'unidadMedida'];
+  const bgNomCampo = k => ((BG_CAMPOS.find(c => c[0] === k) || [])[1]) || k;
+  const bgVal = v => (v === null || v === undefined ? '' : String(v).trim());
+  const bgRegNom = rid => { const r = bg && bg.regionales.find(x => x.id === rid); return r ? `${r.nombre}${r.codigo ? ' · ' + r.codigo : ''}` : rid || 'General'; };
+
+  function cargarBaseGeneral() {
+    if (bgCargando) return;
+    bgCargando = true;
+    llamar('bdBaseGeneral').then(d => { bg = d; bgCalcular(); })
+      .catch(e => { bg = { error: e.message }; })
+      .finally(() => { bgCargando = false; if (vista === 'productos' && prodTab === 'general') pintarApp(); });
+  }
+  // Una fila por producto con lo de todas las regionales que lo manejan
+  function bgCalcular() {
+    if (!bg || bg.error) return;
+    const filas = [];
+    const sumaReg = (rid, cod) => {
+      const t = { ca: 0, bl: 0, tot: 0, sedes: [] };
+      Object.entries((bg.cant[rid] || {})).forEach(([sid, m]) => {
+        const x = m[cod]; if (!x) return;
+        const tot = x.pk + x.ae + x.ca + x.bl;
+        if (!tot) return;
+        t.ca += x.ca; t.bl += x.bl; t.tot += tot;
+        t.sedes.push({ sid, pk: x.pk, ae: x.ae, ca: x.ca, bl: x.bl, tot });
+      });
+      return t;
+    };
+    bg.general.forEach(g => {
+      const regs = [];
+      bg.regionales.forEach(r => {
+        const p = (bg.reg[r.id] || {})[g.id], lista = bg.listas[r.id], t = sumaReg(r.id, g.id);
+        // Se compara con todas las regionales que tienen el producto activo (aunque no esté en su lista)
+        const activo = p && p.activo !== false, enLista = !lista || !lista.length || lista.includes(g.id);
+        if (!activo && !t.tot) return;
+        const alm = ((bg.almacenes[r.id] || {})[g.id] || (bg.almGeneral[g.id] || [])).slice().sort();
+        regs.push({ rid: r.id, p: p || g, alm, t, sinCopia: !p, fueraLista: !enLista });
+      });
+      // Valores distintos de cada dato entre las regionales
+      const dif = {};
+      BG_CAMPOS.forEach(([k]) => {
+        // Vacío también cuenta: si una regional lo tiene y otra no, sale marcado
+        const vals = [...new Set(regs.map(x => bgVal(x.p[k])))];
+        if (vals.length > 1) dif[k] = vals.sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+      });
+      const alms = [...new Set(regs.map(x => x.alm.join(', ')).filter(Boolean))];
+      if (alms.length > 1) dif.alm = alms;
+      filas.push({ g, regs, dif, nDif: Object.keys(dif).length,
+        ca: regs.reduce((a, x) => a + x.t.ca, 0), bl: regs.reduce((a, x) => a + x.t.bl, 0), tot: regs.reduce((a, x) => a + x.t.tot, 0),
+        alms: [...new Set(regs.flatMap(x => x.alm))].sort() });
+    });
+    bg.filas = filas;
+  }
+
+  function vistaBaseGeneral() {
+    if (!puede('superadmin')) return '<div class="card"><p class="muted">Esta vista es solo del superadmin.</p></div>';
+    if (!bg) { cargarBaseGeneral(); return '<div class="cargando">Cargando los productos de todas las regionales…</div>'; }
+    if (bg.error) return `<div class="card col gap8"><p class="error">${esc(bg.error)}</p><button class="btn btn-sec" style="align-self:flex-start" onclick="bg = null; pintarApp()">Volver a intentar</button></div>`;
+    const conDif = bg.filas.filter(f => f.nDif).length;
+    const pend = bg.avisos.filter(a => a.estado === 'PENDIENTE').length;
+    return `<div class="col gap12">
+      <div class="fila-sb wrap-f gap8">
+        <span class="h2 fila gap8">Base general ${ayudaHtml('Todos los productos de todas las regionales en una sola fila por producto. Calidad, bloqueado y total salen sumados de todas las regionales (del inventario en curso de cada una y lo ubicado en el plano). Si una regional tiene un dato distinto a las demás (EAN, Nutresa, almacén…), salen los valores y se marca en naranja. Toca «Ver» para ver cada regional y sede, y mandarle un aviso para que lo revise. Aquí no se cambia nada de las regionales.')}</span>
+        <div class="fila gap8 wrap-f"><span class="muted small">${bg.regionales.length} regionales · ${bg.filas.length} productos · <b class="${conDif ? 'txt-naranja' : ''}">${conDif} con datos distintos</b>${pend ? ` · ${pend} aviso${pend === 1 ? '' : 's'} sin responder` : ''}</span>
+          <button class="btn btn-sec" onclick="bg = null; pintarApp()">Actualizar</button></div>
+      </div>
+      <div class="fila gap8 wrap-f">
+        <input id="bgQ" class="campo" style="flex:1;min-width:200px" placeholder="Buscar por código, Nutresa, EAN o nombre" value="${esc(bgF.q)}" oninput="bgF.q = this.value; pagInicio('bg'); $('bgLista').innerHTML = bgListaHtml()">
+        <label class="fila gap8 small"><input type="checkbox" ${bgF.dif ? 'checked' : ''} onchange="bgF.dif = this.checked; pagInicio('bg'); $('bgLista').innerHTML = bgListaHtml()"> Solo con datos distintos</label>
+        <label class="fila gap8 small"><input type="checkbox" ${bgF.cant ? 'checked' : ''} onchange="bgF.cant = this.checked; pagInicio('bg'); $('bgLista').innerHTML = bgListaHtml()"> Solo con cantidad</label>
+      </div>
+      <div id="bgLista">${bgListaHtml()}</div>
+    </div>`;
+  }
+  // Un dato en la tabla: uno solo si todas las regionales lo tienen igual; si no, todos los valores en naranja
+  function bgCelda(f, k, num) {
+    if (f.dif[k]) return `<span class="bg-dif" title="Las regionales tienen ${bgNomCampo(k)} distinto">${f.dif[k].map(v => `<span class="nowrap">${v ? esc(v) : '(sin dato)'}</span>`).join('<br>')}</span>`;
+    const v = bgVal((f.regs[0] || { p: f.g }).p[k]);
+    return v ? (num ? nInv(v) : esc(v)) : '<span class="muted">—</span>';
+  }
+  function bgListaHtml() {
+    if (!bg || !bg.filas) return '';
+    const pal = sinTilde(bgF.q.trim()).split(/\s+/).filter(Boolean);
+    let l = bg.filas.filter(f => (!bgF.dif || f.nDif) && (!bgF.cant || f.tot) && (!pal.length || pal.every(w => sinTilde([f.g.id, f.g.nombre]
+      .concat(f.regs.flatMap(x => [x.p.codigoNutresa, x.p.codigoBarras, x.p.ean2, x.p.ean14, x.p.gs1, x.p.nombre])).join(' ')).includes(w))));
+    l = l.slice().sort((a, b) => (b.nDif > 0) - (a.nDif > 0) || (b.tot > 0) - (a.tot > 0) || String(a.g.nombre).localeCompare(String(b.g.nombre)));
+    l = exactoPrimero(l, f => f.g.id, bgF.q);
+    if (!l.length) return '<p class="muted">No hay productos con ese filtro.</p>';
+    const pg = paginar('bg', l, () => { if ($('bgLista')) $('bgLista').innerHTML = bgListaHtml(); });
+    const n = v => (v ? nInv(v) : '<span class="muted">0</span>');
+    const ean = f => ['codigoBarras', 'ean2', 'ean14', 'gs1'].map(k => [k, f.dif[k] ? null : bgVal((f.regs[0] || { p: f.g }).p[k])]).filter(([k, v]) => f.dif[k] || v)
+      .map(([k, v]) => `${k === 'ean14' ? '<span class="muted">Caja</span> ' : k === 'gs1' ? '<span class="muted">GS1</span> ' : ''}${v === null ? bgCelda(f, k) : esc(v)}`).join('<br>') || '<span class="muted">—</span>';
+    return `<span class="muted small">${l.length} producto${l.length === 1 ? '' : 's'}</span>
+      <div class="tabla-wrap"><table class="tabla pt-tabla bg-tabla"><thead><tr>
+        <th>Código</th><th>Cód. Nutresa</th><th>EAN</th><th>Producto</th><th>Almacén</th>
+        <th class="num">Calidad</th><th class="num">Bloqueado</th><th class="num">Total</th>
+        <th class="num">Equiv Kg</th><th class="num">Und / cj</th><th>UM proveedor</th><th>Categoría</th><th>Subcategoría</th><th>Largo</th><th>Ancho</th><th>Alto</th>
+        <th>Regionales</th><th></th></tr></thead>
+      <tbody>${pg.filas.map(f => `<tr class="${f.nDif ? 'bg-fila-dif' : ''}">
+        <td class="nowrap"><b>${esc(f.g.id)}</b></td>
+        <td class="nowrap">${bgCelda(f, 'codigoNutresa')}</td>
+        <td class="nowrap small">${ean(f)}</td>
+        <td>${f.dif.nombre ? bgCelda(f, 'nombre') : `<span class="pt-nom">${esc((f.regs[0] || { p: f.g }).p.nombre || f.g.nombre)}</span>`}</td>
+        <td class="nowrap">${f.dif.alm ? `<span class="bg-dif" title="Las regionales tienen almacenes distintos">${f.alms.map(esc).join(', ')}</span>` : f.alms.length ? `<b>${f.alms.map(esc).join(', ')}</b>` : '<span class="muted">—</span>'}</td>
+        <td class="num">${n(f.ca)}</td><td class="num">${n(f.bl)}</td><td class="num"><b>${nInv(f.tot)}</b></td>
+        <td class="num">${bgCelda(f, 'equivKg', true)}</td><td class="num">${bgCelda(f, 'undPorCaja', true)}</td>
+        ${['umProveedor', 'categoria', 'subcategoria', 'largo', 'ancho', 'alto'].map(k => `<td class="nowrap small">${bgCelda(f, k)}</td>`).join('')}
+        <td class="small">${f.regs.length}${f.nDif ? ` <span class="tag amar" title="${esc(Object.keys(f.dif).map(k => k === 'alm' ? 'Almacén' : bgNomCampo(k)).join(', '))}">${f.nDif} distinto${f.nDif === 1 ? '' : 's'}</span>` : ''}</td>
+        <td><button class="btn btn-sec btn-mini" onclick="bgVer('${esc(f.g.id)}')">Ver</button></td></tr>`).join('')}</tbody></table></div>${pg.barra}`;
+  }
+
+  // Detalle de un producto: cada regional con sus datos (lo distinto en naranja) y lo que hay en cada sede
+  function bgVer(cod) {
+    const f = bg && bg.filas && bg.filas.find(x => x.g.id === cod);
+    if (!f) return;
+    const n = v => (v ? nInv(v) : '<span class="muted">0</span>');
+    const cel = (x, k) => { const v = bgVal(x.p[k]); return `<td class="nowrap ${f.dif[k] ? 'bg-dif' : ''}">${v ? esc(v) : '<span class="muted">—</span>'}</td>`; };
+    const nomSede = sid => { const s = bg.sedes.find(y => y.id === sid); return s ? s.nombre : sid; };
+    const avisos = bg.avisos.filter(a => a.codigo === cod);
+    abrirModal(`<div class="fila-sb"><div class="col gap4"><span class="h2">${esc(f.g.id)} · ${esc((f.regs[0] || { p: f.g }).p.nombre || f.g.nombre)}</span>
+        <span class="muted small">${f.regs.length} regional${f.regs.length === 1 ? '' : 'es'} · total ${nInv(f.tot)} · calidad ${nInv(f.ca)} · bloqueado ${nInv(f.bl)}${f.nDif ? ` · <b class="txt-naranja">en naranja lo que tienen distinto</b>` : ''}</span></div>${btnCerrar()}</div>
+      <div class="tabla-wrap mt12"><table class="tabla bg-tabla"><thead><tr><th>Regional</th><th>Nombre</th><th>Cód. Nutresa</th><th>EAN</th><th>Otro EAN</th><th>EAN caja</th><th>GS1-128</th>
+        <th class="num">Und / cj</th><th>Unidad</th><th>Almacén</th><th class="num">Calidad</th><th class="num">Bloqueado</th><th class="num">Total</th><th></th></tr></thead>
+      <tbody>${f.regs.map(x => `<tr>
+          <td class="nowrap"><b>${esc(bgRegNom(x.rid))}</b>${x.sinCopia ? '<br><span class="muted small">no lo tiene en sus productos</span>' : x.fueraLista ? '<br><span class="muted small">no está en su lista de productos</span>' : ''}</td>
+          ${['nombre', 'codigoNutresa', 'codigoBarras', 'ean2', 'ean14', 'gs1', 'undPorCaja', 'unidadMedida'].map(k => cel(x, k)).join('')}
+          <td class="nowrap ${f.dif.alm ? 'bg-dif' : ''}">${x.alm.length ? esc(x.alm.join(', ')) : '<span class="muted">—</span>'}</td>
+          <td class="num">${n(x.t.ca)}</td><td class="num">${n(x.t.bl)}</td><td class="num"><b>${nInv(x.t.tot)}</b></td>
+          <td>${x.sinCopia ? '' : `<button class="btn btn-sec btn-mini" onclick="bgAviso('${esc(cod)}', '${esc(x.rid)}')">Mandar aviso</button>`}</td></tr>
+        ${x.t.sedes.map(s => `<tr class="bg-sede"><td colspan="10" class="small">↳ ${esc(nomSede(s.sid))} <span class="muted">· picking ${nInv(s.pk)} · aéreo ${nInv(s.ae)}</span></td>
+          <td class="num small">${n(s.ca)}</td><td class="num small">${n(s.bl)}</td><td class="num small">${nInv(s.tot)}</td><td></td></tr>`).join('')}`).join('')}</tbody></table></div>
+      ${avisos.length ? `<span class="h3 mt12">Avisos mandados</span>
+        <div class="col gap4">${avisos.map(a => `<span class="small">${esc(bgRegNom(a.regionalId))} · ${esc(bgNomCampo(a.campo))}: ${esc(a.actual || '—')} → <b>${esc(a.sugerido || '—')}</b>
+          · <span class="tag ${a.estado === 'APLICADO' ? 'ok' : a.estado === 'DEJADO' ? '' : 'amar'}">${a.estado === 'APLICADO' ? 'Aplicado' : a.estado === 'DEJADO' ? 'Lo dejaron como estaba' : 'Sin responder'}</span>
+          <span class="muted">${a.creado ? fFecha(a.creado) : ''}${a.respondidoPor ? ' · ' + esc(a.respondidoPor) : ''}</span></span>`).join('')}</div>` : ''}`, 'modal-ancho');
+  }
+  // Aviso a una regional: qué dato revisar y qué valor se sugiere (de los que tienen las otras regionales, o escrito)
+  function bgAviso(cod, rid) {
+    const f = bg.filas.find(x => x.g.id === cod), x = f && f.regs.find(y => y.rid === rid);
+    if (!x) return;
+    const campos = BG_AVISO.filter(k => f.dif[k]).concat(BG_AVISO.filter(k => !f.dif[k]));
+    const k0 = campos[0];
+    abrirModal(`<div class="fila-sb"><span class="h2">Aviso a ${esc(bgRegNom(rid))}</span><button class="icono icono-claro" aria-label="Volver" onclick="bgVer('${esc(cod)}')">${ICONOS.cerrar}</button></div>
+      <span class="muted small mt8">${esc(cod)} · ${esc(x.p.nombre || '')}. La regional lo ve en Productos totales y decide si lo aplica o lo deja como está.</span>
+      <label class="lbl mt12" for="avCampo">Dato a revisar</label>
+      <select id="avCampo" class="campo" onchange="bgAvisoCampo('${esc(cod)}', '${esc(rid)}')">${campos.map(k => `<option value="${k}">${esc(bgNomCampo(k))}${f.dif[k] ? ' (distinto)' : ''}</option>`).join('')}</select>
+      <span id="avActual" class="small mt4"></span>
+      <label class="lbl mt12" for="avValor">Valor correcto</label>
+      <input id="avValor" class="campo" list="avOpc" autocomplete="off"><datalist id="avOpc"></datalist>
+      <label class="lbl mt12" for="avNota">Nota (opcional)</label>
+      <input id="avNota" class="campo" autocomplete="off" placeholder="Ej. el EAN de la caja está errado">
+      <p id="fErr" class="error" hidden></p>
+      <div class="dos mt16"><button class="btn btn-sec btn-xl" onclick="bgVer('${esc(cod)}')">Volver</button>
+        <button id="avOk" class="btn btn-pri btn-xl" onclick="bgAvisoOk('${esc(cod)}', '${esc(rid)}')">Mandar aviso</button></div>`);
+    $('avCampo').value = k0; bgAvisoCampo(cod, rid);
+  }
+  function bgAvisoCampo(cod, rid) {
+    const f = bg.filas.find(x => x.g.id === cod), x = f.regs.find(y => y.rid === rid), k = $('avCampo').value;
+    const actual = bgVal(x.p[k]), otros = [...new Set(f.regs.filter(y => y.rid !== rid).map(y => bgVal(y.p[k])).filter(v => v && v !== actual))];
+    $('avActual').innerHTML = `Ahora tiene: <b>${esc(actual || '—')}</b>${otros.length ? ` · las otras regionales tienen: ${otros.map(v => `<b>${esc(v)}</b>`).join(', ')}` : ''}`;
+    $('avOpc').innerHTML = otros.map(v => `<option value="${esc(v)}">`).join('');
+    $('avValor').value = otros.length === 1 ? otros[0] : '';
+  }
+  function bgAvisoOk(cod, rid) {
+    const f = bg.filas.find(x => x.g.id === cod), x = f.regs.find(y => y.rid === rid), k = $('avCampo').value, v = $('avValor').value.trim();
+    if (v === bgVal(x.p[k])) return errForm('Es el mismo valor que ya tiene la regional.');
+    if (/^(codigoBarras|ean2|ean14|gs1)$/.test(k) && v && !/^\d{8,14}$/.test(v)) return errForm('El código debe tener entre 8 y 14 números.');
+    const b = $('avOk'); b.disabled = true; b.textContent = 'Mandando…';
+    llamar('bdMandarAviso', { regionalId: rid, codigo: cod, campo: k, actual: bgVal(x.p[k]), sugerido: v, nota: $('avNota').value.trim(), usuario: ses.nombre })
+      .then(a => { bg.avisos.unshift(a); toast(`Aviso mandado a ${bgRegNom(rid)}`, 'ok'); bgVer(cod); })
+      .catch(e => { b.disabled = false; b.textContent = 'Mandar aviso'; errForm(e.message); });
+  }
+
+  /* ----- En la regional: los avisos del superadmin salen en Productos totales para aplicarlos o dejarlos ----- */
+  let avisosProd = null, avisosPidiendo = false;
+  function cargarAvisosProd() {
+    if (avisosPidiendo || !hayRegionales()) return;
+    avisosPidiendo = true;
+    llamar('bdAvisosProductos', regionalAct()).then(l => { avisosProd = l || []; }).catch(() => { avisosProd = []; })
+      .finally(() => { avisosPidiendo = false; if (avisosProd && avisosProd.length && vista === 'productos' && prodTab === 'totales') pintarApp(); });
+  }
+  function avisosProdHtml() {
+    if (avisosProd === null) { cargarAvisosProd(); return ''; }
+    if (!avisosProd.length) return '';
+    return `<div class="info fila-sb wrap-f gap8"><span><b>El administrador te pide revisar ${avisosProd.length} dato${avisosProd.length === 1 ? '' : 's'} de productos.</b> Tú decides si lo cambias o lo dejas como está.</span>
+      <button class="btn btn-pri btn-mini" onclick="verAvisosProd()">Ver avisos</button></div>`;
+  }
+  function verAvisosProd() {
+    const l = avisosProd || [];
+    if (!l.length) { cerrarModal(); return pintarApp(); }
+    const ed = puede('prod_editar');
+    abrirModal(`<div class="fila-sb"><span class="h2">Avisos del administrador</span>${btnCerrar()}</div>
+      <span class="muted small mt8">Si lo aplicas, el dato cambia solo en tu regional. Si lo dejas, queda como está y el administrador lo ve.</span>
+      <div class="col gap8 mt12">${l.map(a => { const p = prodDe(a.codigo); return `<div class="card col gap4">
+        <span><b>${esc(a.codigo)}</b> · ${esc(p ? p.nombre : '')}</span>
+        <span class="small">${esc(bgNomCampo(a.campo))}: tienes <b>${esc((p && bgVal(p[a.campo])) || a.actual || '—')}</b> → el administrador sugiere <b>${esc(a.sugerido || '(vacío)')}</b></span>
+        ${a.nota ? `<span class="small muted">${esc(a.nota)}</span>` : ''}
+        ${ed ? `<div class="fila gap8 mt4"><button class="btn btn-pri btn-mini" onclick="responderAviso(${a.id}, true, this)">Aplicar</button>
+          <button class="btn btn-sec btn-mini" onclick="responderAviso(${a.id}, false, this)">Dejar como está</button></div>`
+          : '<span class="small muted">Pídele a quien maneja los productos que lo revise.</span>'}</div>`; }).join('')}</div>`, 'modal-ancho');
+  }
+  function responderAviso(id, aplicar, b) {
+    if (b) { b.disabled = true; }
+    llamar('bdResponderAviso', { id, aplicar, usuario: ses.nombre }).then(r => {
+      if (r && r.productos) { ini.productos = r.productos; prodRefrescado(); if (typeof ptMemo !== 'undefined') ptMemo = null; }
+      avisosProd = (avisosProd || []).filter(a => a.id !== id);
+      toast(aplicar ? 'Listo: quedó cambiado en tu regional' : 'Listo: se dejó como estaba', 'ok');
+      verAvisosProd();
+    }).catch(e => { if (b) b.disabled = false; toast(e.message, 'error'); });
   }
