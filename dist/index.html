@@ -460,8 +460,13 @@
   .rcn-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--borde, #d8dde3); }
   .rcn-item:last-child { border-bottom: 0; }
   .rcn-n { min-width: 28px; text-align: right; color: var(--muted, #667085); font-variant-numeric: tabular-nums; }
-  .ing-teclado { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
-  .ing-tecla { height: 52px; border: 1px solid var(--borde, #d8dde3); border-radius: 10px; background: var(--card, #fff); color: inherit; font: inherit; font-size: 24px; font-weight: 600; touch-action: manipulation; }
+  .ing-fcant { display: flex; gap: 6px; align-items: stretch; }
+  .ing-fcant .campo { flex: 1; min-width: 0; }
+  .ing-op { flex: none; width: 48px; border: 1px solid var(--borde2); border-radius: 12px; background: var(--seg); color: var(--txt); font: inherit; font-size: 22px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; touch-action: manipulation; }
+  .ing-op.on { background: var(--pri); color: var(--pri-tx); border-color: var(--pri); }
+  #ingCalc { font-weight: 700; margin-left: 6px; }
+  .ing-teclado { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin-top: 6px; }
+  .ing-tecla { height: 44px; border: 1px solid var(--borde, #d8dde3); border-radius: 10px; background: var(--card, #fff); color: inherit; font: inherit; font-size: 20px; font-weight: 600; touch-action: manipulation; }
   .ing-tecla:active { background: var(--seg, #eef1f5); }
   .ing-tecla.op { background: var(--seg, #eef1f5); color: var(--pri); font-weight: 700; }
   .ing-tecla.ok { background: var(--ent, #1B7A3A); border-color: transparent; color: #fff; }
@@ -893,6 +898,15 @@
   .inv-filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
   .inv-filtros > div { min-width: 0; }
   .inv-filtros .campo { width: 100%; }
+  /* Revisar aéreo: escoger varios racks */
+  .ae-raks { position: relative; }
+  .ae-raks > summary { list-style: none; display: flex; align-items: center; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 34px; position: relative; }
+  .ae-raks > summary::-webkit-details-marker { display: none; }
+  .ae-raks > summary::after { content: ''; position: absolute; right: 14px; top: 50%; width: 7px; height: 7px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
+  .ae-raks-l { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; min-width: 180px; max-height: 280px; overflow-y: auto; background: var(--card); border: 1px solid var(--borde2); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 6px; }
+  .ae-rak-op { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 8px; border-radius: 8px; cursor: pointer; font-size: 15px; }
+  .ae-rak-op:hover { background: var(--pri-suave); }
+  .ae-rak-op input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--pri); }
   @media (max-width: 760px) { .inv-filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); } .inv-filtros .inv-buscar { grid-column: 1 / -1; } }
   .inv-res { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
   .inv-res > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--borde); border-radius: 10px; background: var(--card); }
@@ -1041,7 +1055,9 @@
   .ing-lado { display: flex; flex-direction: column; gap: 12px; }
   /* Coincidencias al escribir el producto en Ingresar (código Atlantic, Nutresa, EAN o nombre) */
   .ing-sug { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 300px; overflow-y: auto; border: 1px solid var(--borde2); border-radius: 10px; padding: 4px; background: var(--card); }
-  .ing-sug-op { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px; border: 0; border-radius: 8px; background: transparent; color: var(--txt); font: inherit; cursor: pointer; min-height: 44px; }
+  .ing-sug > *, .rcn-lista > *, .rx-sug > *, .rx-movs-l > * { flex-shrink: 0; }   /* con muchos resultados la lista hace scroll; cada opción no se aplasta encima de la otra */
+  .ing-sug-op { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px; border: 0; border-radius: 8px; background: transparent; color: var(--txt); font: inherit; cursor: pointer; min-height: 44px; width: 100%; box-sizing: border-box; }
+  .ing-sug-op > * { max-width: 100%; overflow-wrap: anywhere; }
   .ing-sug-op:hover, .ing-sug-op:focus-visible { background: var(--pri-suave); }
   /* Resumen del conteo (Avance y SAP) */
 
@@ -1083,6 +1099,9 @@
   .tb-bal-l { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
   .tb-bal-x { height: 14px; background: var(--seg); border-radius: 7px; overflow: hidden; display: flex; }
   .tb-bal-x.izq { justify-content: flex-end; }
+  .tb-bal-sub { grid-column: 2 / -1; margin-top: -6px; }
+  .tb-may { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0; border-top: 1px solid var(--borde); }
+  .tb-may-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tb-bal-x i { display: block; height: 100%; }
   .tb-pista { flex: 1; min-width: 60px; height: 10px; background: var(--seg); border-radius: 5px; overflow: hidden; }
   .tb-pista i { display: block; height: 100%; }
@@ -1272,6 +1291,13 @@
   .ing-cant { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
   .ing .ing-in { font-size: 20px; font-weight: 700; text-align: center; }
   .ing .ing-total { font-size: 28px; min-height: 64px; }
+  @media (max-width: 640px) {
+    /* Celular y radiofrecuencia: más junto para que el conteo quepa en una pantalla */
+    .ing.card { gap: 10px; padding: 14px; }
+    .ing .info { padding: 10px 12px; gap: 4px; }
+    .ing .ing-total { font-size: 24px; min-height: 52px; }
+    .ing .lbl { margin-bottom: 4px; }
+  }
   .th-ord { cursor: pointer; user-select: none; white-space: nowrap; }
   .th-ord:hover { background: rgba(26,95,208,.08); }
   .th-ord .ord-i { display: inline-block; margin-left: 4px; font-size: 10px; opacity: .35; }
@@ -1357,9 +1383,9 @@
   .inv-sub td { background: rgba(26,95,208,.05); font-size: 13px; border-top: 0; }
   .ing-aviso { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 10px 12px; border-radius: 10px; background: #fdecea; border: 2px solid #d93025; color: #7a1712; animation: ingAv 1s ease 2; }
   @keyframes ingAv { 50% { background: #f9c6c1; } }
-  .ing-cb { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
-  .ing-cb-i { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--borde); }
-  .ing-cb-i b { font-size: 18px; }
+  .ing-cb { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .ing-cb-i { display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--borde); }
+  .ing-cb-i b { font-size: 14px; }
   .ing-cb-i.hay { border-color: #e8a33d; background: rgba(232,163,61,.12); }
   .ing-rec { padding: 6px 0; border-bottom: 1px solid var(--borde); }
   .cf-tabla { min-width: 900px; }
@@ -1920,6 +1946,9 @@
   .gf .calor-f.frio { background: var(--gf-vacio); opacity: 1; }
   .gf-n { font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 9px; color: var(--gf-eje); }
   .gf-nada { color: var(--gf-mut); font-size: 13px; margin: 6px 0; }
+  .gf-pz { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; vertical-align: 1px; }
+  .gf-zonas button.on .gf-pz { box-shadow: 0 0 0 1.5px #fff; }
+  .gf-fz { font-weight: 600; color: var(--gf-mut); font-size: 11px; }
   @media (max-width: 999px) {
     /* Producto y Lugar: pequeños y uno al lado del otro */
     main .barra-dos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -1962,7 +1991,7 @@
     .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-DAJiSn7n.js"></script>
+  <script type="module" crossorigin src="./assets/index-w_AV98Ch.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>
