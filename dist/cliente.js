@@ -18570,7 +18570,6 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       if (isNaN(new Date(iso + 'T12:00:00').getTime())) return;
       fechas.push({ iso, i });
     };
-    const finMes = (m, y) => { y = +y < 100 ? +y + 2000 : +y; return new Date(y, +m, 0).getDate(); };
     let m;
     // 15/05/2027 · 15.05.27 · 15-05-2027 · 15 05 27
     const r1 = /(?<![\d])(\d{1,2})\s?[\/.\-\s]\s?(\d{1,2})\s?[\/.\-\s]\s?(\d{4}|\d{2})(?![\d])/g;
@@ -18578,26 +18577,27 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     // 2027-05-15 · 2027/05/15
     const r2 = /(?<![\d])(20\d{2})\s?[\/.\-]\s?(\d{1,2})\s?[\/.\-]\s?(\d{1,2})(?![\d])/g;
     while ((m = r2.exec(t))) poner(m[3], m[2], m[1], m.index);
-    // 15 MAY 2027 · 15MAY27 · MAY 2027 (solo mes y año: último día del mes)
+    // 15 MAY 2027 · 03 OCT 26 · 15MAY27 (sin el día no se llena: es mejor escribirla que llenarla mal)
     const r3 = /(?:(\d{1,2})\s?[\/.\-]?\s?)?(ENE|JAN|FEB|MAR|ABR|APR|MAY|JUN|JUL|AGO|AUG|SEP|SET|OCT|NOV|DIC|DEC)[A-Z]*\.?\s?[\/.\-]?\s?(\d{4}|\d{2})(?![\d])/g;
-    while ((m = r3.exec(t))) { const mm = MESES_OCR[m[2]]; poner(m[1] || finMes(mm, m[3]), mm, m[3], m.index); }
+    while ((m = r3.exec(t))) { if (m[1]) poner(m[1], MESES_OCR[m[2]], m[3], m.index); }
     // 150527 o 15052027 justo después de VENCE / VTO / EXP / FV
-    const r4 = /(?:VENC\w*|VTO|V\.?T\.?O|EXP\w*|F\.?\s?V\.?|CAD\w*)\s*[:.\-]?\s*(\d{2})(\d{2})(\d{4}|\d{2})(?![\d])/g;
+    const r4 = /(?:VEN\w*|VTO|V\.?T\.?O|EXP\w*|F\.?\s?V\.?|CAD\w*)\s*[:.\-]?\s*(\d{2})(\d{2})(\d{4}|\d{2})(?![\d])/g;
     while ((m = r4.exec(t))) poner(m[1], m[2], m[3], m.index);
     let venc = '';
     if (fechas.length) {
       // La que va después de la palabra de vencimiento (lo más cerca)
-      const claves = []; const rk = /VENC|VTO|V\.T\.O|EXP|F\.?\s?V[\s.:]|CAD|CONSUM|BEST|USE BY|BB/g;
+      const claves = []; const rk = /VEN|VTO|V\.T\.O|EXP|F\.?\s?V[\s.:]|CAD|CONSUM|BEST|USE BY|BB/g;
       while ((m = rk.exec(t))) claves.push(m.index);
       let mejor = null;
       claves.forEach(k => fechas.forEach(f => { const dd = f.i - k; if (dd >= 0 && dd < 40 && (!mejor || dd < mejor.dd)) mejor = { dd, f }; }));
       venc = mejor ? mejor.f.iso : fechas.map(f => f.iso).sort().pop();
     }
-    // Lote: lo que sigue a LOTE / LOT / L: / BATCH
+    // Lote: lo que sigue a LOTE / LOT / L: / BATCH. Si el número viene partido en grupos (L 2163248 5276 M3),
+    // se juntan los grupos de solo números del mismo renglón; lo que trae letras al final (M3, la máquina) no va.
     let lote = '';
-    const rl = /(?:^|[^A-Z])(?:LOTE|LOT|BATCH|LT|L)\s*(?:N[O°º]\.?\s*)?[:.#\-]?\s*([A-Z0-9][A-Z0-9\-\/]{1,19})/g;
+    const rl = /(?:^|[^A-Z])(?:LOTE|LOT|BATCH|LT|L)[ \t]*(?:N[O°º]\.?[ \t]*)?[:.#\-]?[ \t]*([A-Z0-9][A-Z0-9\-\/]{1,19}(?:[ \t]+\d{2,12}(?![\d:A-Z]))*)/g;
     while ((m = rl.exec(t))) {
-      const c = m[1].replace(/[\/\-]+$/, '');
+      const c = m[1].replace(/[ \t]+/g, '').replace(/[\/\-]+$/, '');
       if (c.length < 2 || !/\d/.test(c)) continue;                          // un lote lleva al menos un número
       if (/^\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}$/.test(c)) continue;        // eso es una fecha
       lote = c; break;
