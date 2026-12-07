@@ -12986,6 +12986,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     t = String(t || '').replace(/[\r\n\t]+/g, '').trim();
     if (t.length < 3) return;
     if ($('eanTxt')) camDestino = 'eanTxt';
+    else if ($('rxEanIn')) camDestino = 'rxEanIn';   // recibidor: agregar un código de barras al producto
     else if ($('eanMini') && $('eanMini').offsetParent) camDestino = 'eanMini';
     else if ($('raTxt')) camDestino = 'raTxt';
     else if (flujo && flujo.paso === 'lugar') camDestino = 'flujoLugar';
@@ -13064,6 +13065,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     // Recibidor nuevo: lo leído va a su lector (él mismo suena bien o mal)
     if (camDestino === 'rxScan' && $('rxScan')) { $('rxScan').value = ''; return rxLeer(valor); }
     pitido();
+    if (camDestino === 'rxEanIn' && $('rxEanIn')) { $('rxEanIn').value = valor; return rxEanOk(); }
     if (camDestino === 'eanMini' && $('eanMini')) { $('eanMini').value = valor.replace(/\s+/g, ''); return guardarEanMini($('eanMini').dataset.pid); }
     if ((camDestino === 'ean' || camDestino === 'eanTxt') && $('eanTxt')) { $('eanTxt').value = valor.replace(/\s+/g, ''); return guardarEan(); }
     if (camDestino === 'rotuloAqui' || camDestino === 'raTxt') { if ($('raTxt')) $('raTxt').value = valor; return rotuloAquiTexto(valor); }
@@ -17841,8 +17843,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     </section>`;
   }
 
-  // «Recibiendo ahora»: el producto, cómo viene (caja o suelto), lote/vencimiento, cantidad, las estibas y los botones.
-  // Todo funciona con Enter; los botones «Agregar» son opcionales.
+  // «Recibiendo ahora»: el producto, cómo viene, lote/vencimiento (con foto), cantidad, los botones y las estibas.
+  // Todo funciona con Enter; los botones son opcionales.
   function rxActualHtml() {
     if (!rx || !rx.codigo) return `<div class="rx-espera"><b>Escanea un producto para empezar</b><span class="small muted">${esLibre() ? 'Recibo libre: cualquier producto que exista.' : 'Solo se puede recibir lo que está en el documento.'} También puedes escribir el nombre y escogerlo, o tocarlo en la tabla.</span></div>`;
     const p = prodDe(rx.codigo); if (!p) return '';
@@ -17852,46 +17854,61 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const ult = rx.ult || {}, pend = rx.pend, sinLote = rx.lote === 'SIN LOTE';
     const falta = pend ? (!rx.lote ? 'lote' : !rx.venc ? 'venc' : '') : '';
     const enter = 'onkeydown="if (event.key === \'Enter\') { event.preventDefault(); rxManual(); }"';
-    const rep = rx.rep ? `<button class="btn btn-sec btn-mini rx-agr rx-rep" onclick="rxRepetir()" title="Sumar otra vez lo mismo">Repetir +${rxRepTxt()}</button>` : '';
-    const pendTxt = l => peso ? `${l.kg ? rxN(l.kg) + ' kg' : ''}${!suelto ? `${l.kg ? ' · ' : ''}${l.cajas || 1} cj` : ''}` : `${rxN(l.cajas || 1)} ${suelto ? 'und' : 'cj'}`;
+    const enterA = sig => `onkeydown="if (event.key === 'Enter') { event.preventDefault(); const s=$('${sig}'); if (s) { s.focus(); if (s.select) s.select(); } }"`;
+    // Botones de siempre: agregar, nueva estiba (y repetir lo último, si hay)
+    const botones = `<div class="rx-acc ${rx.rep ? 'tres' : ''}">
+        <button class="btn btn-pri rx-agr" onclick="rxManual()">${rxImpAgr() ? 'Agregar e imprimir' : 'Agregar'}</button>
+        <button class="btn btn-sec rx-agr" onclick="rxNuevaEstiba()" ${ests.length ? '' : 'disabled'}>+ Nueva estiba</button>
+        ${rx.rep ? `<button class="btn btn-sec rx-agr rx-rep" onclick="rxRepetir()" title="Sumar otra vez lo mismo">↻ ${rxRepTxt()}</button>` : ''}</div>`;
     // Foto pequeña al lado del nombre (la subida en Productos totales o el link de OneDrive); tocarla la muestra en grande
     const foto = p.fotoUrl ? `<button type="button" class="rx-foto" onclick="verFotoGrande('${esc(p.id)}')" aria-label="Ver la foto de ${esc(p.nombre)} en grande" title="Ver en grande">
         <img src="${esc(p.fotoUrl)}" alt="" loading="lazy" onerror="this.parentNode.classList.add('rx-foto-mal')"><span class="small">Ver foto</span></button>` : '';
+    // Le falta algún código de barras: se puede agregar aquí mismo (producto, caja o GS1-128)
+    const faltanEan = [!p.codigoBarras, !p.ean14, !p.gs1].some(Boolean) && puedeEan('recibidor');
     return `<div class="fila-sb inicio gap8">
         ${foto}<div class="col gap4 flex1" style="min-width:0"><span class="rx-lbl">Recibiendo ahora</span>
           <b class="rx-prod">${esc(p.id)} · ${esc(p.nombre)}</b>
           <span class="small muted">${p.codigoNutresa ? 'Nutresa ' + esc(p.codigoNutresa) + ' · ' : ''}${peso ? 'Peso variable (kg)' : suelto ? 'Por unidad' : `${rx.undX} und por caja`}</span></div>
-        <button class="link" onclick="rxDescartar()">${rxConCosas() ? 'Descartar' : 'Cambiar'}</button></div>
+        <span class="rx-cab-acc"><button class="link" onclick="rxDescartar()">${rxConCosas() ? 'Descartar' : 'Cambiar'}</button>
+          ${faltanEan ? '<button class="link rx-ean-btn" onclick="rxAgregarEan()">+ EAN</button>' : ''}</span></div>
       <div class="rx-modo" role="radiogroup" aria-label="¿Cómo viene?">
         ${[['CAJA', 'Caja / cava'], ['SUELTO', 'Suelto'], ['PESO', 'Peso variable']].map(([m, t]) => `<button type="button" role="radio" aria-checked="${rxModoAct() === m}" class="${rxModoAct() === m ? 'on' : ''}" onclick="rxModo('${m}')">${t}</button>`).join('')}
-        ${ayudaHtml('Caja / cava: se cuentan las cajas (o cavas) y se multiplican por las unidades de cada una. Suelto: se escribe la cantidad en unidades (el rótulo lleva 1 en cajas). Peso variable: se escriben los kg y las cajas o cavas, o se escanea la etiqueta GS1 y el peso se suma solo. Queda recordado para este producto en este equipo.')}</div>
+        ${ayudaHtml('Caja / cava: se cuentan las cajas (o cavas) y se multiplican por las unidades de cada una. Suelto: se escribe la cantidad en unidades (el rótulo lleva 1 en cajas). Peso variable: el peso de cada cava, cuántas, el peso de la estiba y el de la báscula; o se escanea la etiqueta GS1 y el peso se suma solo. Queda recordado para este producto en este equipo.')}</div>
       ${ult.gs1 ? `<div class="rx-leido"><span class="rx-tag">Leído de GS1-128</span>
           <span><span class="muted small">Lote</span><b>${esc(ult.lote || '—')}</b></span><span><span class="muted small">Vence</span><b>${ult.venc ? fFecha(ult.venc) : '—'}</b></span>
           ${ult.kg != null ? `<span><span class="muted small">Peso${ult.libras != null ? ' (venía en libras)' : ''}</span><b>${ult.libras != null ? `${rxN(ult.libras)} lb → ` : ''}${rxN(ult.kg)} kg</b></span>` : ''}</div>` : ''}
-      ${pend ? `<div class="rx-pend"><b>Leído: ${pendTxt(pend)}.</b> ${falta === 'lote' ? 'Escribe el lote' : 'Escribe el vencimiento'} y da Enter: se suma solo.</div>` : ''}
       <div class="rx-lote">
-        <div><label class="lbl" for="rxLote">Lote</label><input id="rxLote" class="campo ${falta === 'lote' ? 'rx-pedir' : ''}" autocomplete="off" spellcheck="false" value="${sinLote ? '' : esc(rx.lote)}" placeholder="${sinLote ? 'Sin lote' : 'Lote'}" ${sinLote ? 'disabled' : ''}
-            oninput="rx.lote=this.value.trim(); guardarRx()" onkeydown="rxTeclaLote(event, this)">
-          <label class="rx-chk"><input type="checkbox" id="rxSinLote" ${sinLote ? 'checked' : ''} onchange="rxSinLote(this.checked)"> Sin lote</label></div>
-        <div><label class="lbl" for="rxVen">Vence <span class="muted small">(dd/mm/aa)</span></label><input id="rxVen" class="campo ${falta === 'venc' ? 'rx-pedir' : ''}" inputmode="numeric" autocomplete="off" placeholder="15/05/27" value="${rxFechaTxt(rx.venc)}"
+        <div><span class="rx-lbl-f"><label class="lbl" for="rxLote">Lote</label><label class="rx-chk rx-chk-s"><input type="checkbox" id="rxSinLote" ${sinLote ? 'checked' : ''} onchange="rxSinLote(this.checked)"> Sin lote</label></span>
+          <input id="rxLote" class="campo ${falta === 'lote' ? 'rx-pedir' : ''}" autocomplete="off" spellcheck="false" value="${sinLote ? '' : esc(rx.lote)}" placeholder="${sinLote ? 'Sin lote' : 'Lote'}" ${sinLote ? 'disabled' : ''}
+            oninput="rx.lote=this.value.trim(); guardarRx()" onkeydown="rxTeclaLote(event, this)"></div>
+        <div><span class="rx-lbl-f"><label class="lbl" for="rxVen">Vence</label></span><input id="rxVen" class="campo ${falta === 'venc' ? 'rx-pedir' : ''}" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aa" value="${rxFechaTxt(rx.venc)}"
             oninput="rxFechaMask(this, event)" onchange="rxVence(this)" onkeydown="rxTeclaVence(event, this)"></div>
+        <label for="rxFotoLV" class="rx-foto-lv ${rxOcr.leyendo ? 'leyendo' : ''}" role="button" tabindex="0" aria-label="Tomar foto del lote y el vencimiento" title="Foto del lote y el vencimiento">${rxOcr.leyendo ? '<span class="rx-girando" aria-hidden="true"></span>' : ICONOS.camara}</label>
+        <input id="rxFotoLV" type="file" accept="image/*" capture="environment" class="oculto" onchange="rxFotoLote(this)">
       </div>
-      ${peso ? `<div class="rx-man ${suelto ? 'rx-man1' : ''}"><div><label class="lbl" for="rxKg">Kg${suelto ? '' : ' (sin etiqueta GS1)'}</label><input id="rxKg" class="campo" type="number" inputmode="decimal" step="any" min="0" placeholder="0,00" ${enter}></div>
-          ${suelto ? '' : `<div><label class="lbl" for="rxCjKg">Cajas / cavas</label><input id="rxCjKg" class="campo" type="number" inputmode="numeric" min="1" value="1" ${enter}></div>`}
-          <button class="btn btn-pri btn-mini rx-agr" onclick="rxManual()">${rxImpAgr() ? 'Agregar e imprimir' : 'Agregar'}</button>${rep}</div>
-        <span class="small muted">${suelto ? 'Escribe los kg y da Enter. Si escaneas la etiqueta GS1, el peso se suma solo.' : 'Con la etiqueta GS1 el peso se suma solo. Sin etiqueta: escribe los kg y da Enter.'}</span>`
-      : suelto ? `<div class="rx-man rx-man1"><div><label class="lbl" for="rxCantS">Cantidad (und)</label><input id="rxCantS" class="campo" type="number" inputmode="decimal" step="any" min="0" placeholder="0" ${enter}></div>
-          <button class="btn btn-pri btn-mini rx-agr" onclick="rxManual()">${rxImpAgr() ? 'Agregar e imprimir' : 'Agregar'}</button>${rep}</div>
-        <span class="small muted">Escribe cuántas unidades y da Enter.</span>`
+      ${peso && !suelto ? `<div class="rx-man"><div><label class="lbl" for="rxPC">Peso cava (kg)</label><input id="rxPC" class="campo" type="number" inputmode="decimal" step="any" min="0" value="${esc(rxPesoMem().pc)}" oninput="rxCalc()" ${enterA('rxNC')}></div>
+          <div><label class="lbl" for="rxNC">Cajas / cavas</label><input id="rxNC" class="campo" type="number" inputmode="numeric" min="1" oninput="rxCalc()" ${enterA('rxPE')}></div>
+          <div><label class="lbl" for="rxPE">Peso estiba (kg)</label><input id="rxPE" class="campo" type="number" inputmode="decimal" step="any" min="0" value="${esc(rxPesoMem().pe)}" oninput="rxCalc()" ${enterA('rxPB')}></div>
+          <div><label class="lbl" for="rxPB">Báscula (kg)</label><input id="rxPB" class="campo" type="number" inputmode="decimal" step="any" min="0" oninput="rxCalc()" ${enter}></div></div>
+        <div id="rxCalc" class="rx-calc" aria-live="polite"></div>`
+      : peso ? `<div class="rx-man rx-man1"><div><label class="lbl" for="rxKg">Kg</label><input id="rxKg" class="campo" type="number" inputmode="decimal" step="any" min="0" placeholder="0,00" ${enter}></div></div>`
+      : suelto ? `<div class="rx-man rx-man1"><div><label class="lbl" for="rxCantS">Cantidad (und)</label><input id="rxCantS" class="campo" type="number" inputmode="decimal" step="any" min="0" placeholder="0" ${enter}></div></div>`
       : `<div class="rx-man"><div><label class="lbl" for="rxCj">Cajas / cavas</label><input id="rxCj" class="campo" type="number" inputmode="numeric" min="1" value="1" oninput="rxCalc()" ${enter}></div>
           <div><label class="lbl" for="rxUnd">Und × caja</label><input id="rxUnd" class="campo" type="number" inputmode="numeric" min="1" value="${rx.undX}" oninput="rxCalc()" onchange="rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar()"
-            onkeydown="if (event.key === 'Enter') { event.preventDefault(); rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar(); const c=$('rxCj'); if (c) { c.focus(); c.select(); } }"></div>
-          <button class="btn btn-pri btn-mini rx-agr" onclick="rxManual()">${rxImpAgr() ? 'Agregar e imprimir' : 'Agregar'}</button>${rep}</div>
-        <div id="rxCalc" class="rx-calc" aria-live="polite">${rxCalcTxt(1, rx.undX)}</div>
-        <span class="small muted">Cada vez que escaneas el código de este producto se suma 1 caja. Para sumar varias, escribe las cajas y da Enter.</span>`}
-      <div class="col gap4">
-        <div class="fila-sb small"><b class="muted">LO QUE LLEVO DE ESTE PRODUCTO</b><b>${peso ? (suelto ? `${rxN(+totKg.toFixed(2))} kg` : `${totCj} cj · ${rxN(+totKg.toFixed(2))} kg`) : suelto ? `${rxN(totCj)} und` : `${totCj} cj · ${rxN(totCj * rx.undX)} und`}</b></div>
-        ${ests.length ? `<div class="rx-ests">${rx.estibas.map((e, i) => (e.cajas > 0 || e.kg > 0) ? `<div class="rx-est ${i === rx.act && !e.cerrada ? 'act' : ''}">
+            onkeydown="if (event.key === 'Enter') { event.preventDefault(); rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar(); const c=$('rxCj'); if (c) { c.focus(); c.select(); } }"></div></div>
+        <div id="rxCalc" class="rx-calc" aria-live="polite">${rxCalcTxt(1, rx.undX)}</div>`}
+      ${botones}
+      <div class="rx-bots">
+        <label class="rx-chk rx-impagr"><input type="checkbox" ${rxImpAgr() ? 'checked' : ''} onchange="guardarLS('rxImpAgr', this.checked ? 1 : 0); rxPintar()"> Imprimir al agregar ${ayudaHtml('Prendido: al tocar «Agregar e imprimir» (o «↻») lo que escribiste queda como una estiba y su rótulo sale enseguida; lo siguiente va en una estiba nueva. Apagado: se va sumando a la misma estiba y la imprimes tú con «Imprimir». Lo que escaneas caja por caja no imprime solo. «+ Nueva estiba» cierra la estiba sin imprimir.')}</label>
+        ${'' /* Copias del rótulo (quitado por ahora; cada rótulo sale 1 vez):
+        <span class="rx-copias"><label for="rxCop" class="small muted">Copias</label><button type="button" aria-label="Menos copias" onclick="rxCopias((rx.copias||1)-1)">−</button><input id="rxCop" type="number" inputmode="numeric" min="1" max="50" value="${rx.copias || 1}"
+          oninput="rxCopias(this.value, true)" onblur="this.value=rx.copias||1" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); const s=$('rxScan'); if (s) s.focus(); }"><button type="button" aria-label="Más copias" onclick="rxCopias((rx.copias||1)+1)">+</button></span> */}
+        <span class="flex1"></span>
+        <button id="rxFin" class="btn btn-ent" onclick="rxTermine()" ${ests.length ? '' : 'disabled'}>Terminé este producto</button>
+      </div>
+      ${ests.length ? `<div class="col gap4">
+        <div class="fila-sb small"><b class="muted rx-ests-tit">Estibas (${ests.length})</b><b>${peso ? (suelto ? `${rxN(+totKg.toFixed(2))} kg` : `${totCj} cj · ${rxN(+totKg.toFixed(2))} kg`) : suelto ? `${rxN(totCj)} und` : `${totCj} cj · ${rxN(totCj * rx.undX)} und`}</b></div>
+        <div class="rx-ests">${rx.estibas.map((e, i) => (e.cajas > 0 || e.kg > 0) ? `<div class="rx-est ${i === rx.act && !e.cerrada ? 'act' : ''}">
           <button class="rx-est-n" onclick="rxSeguirEstiba(${i})" title="${i === rx.act && !e.cerrada ? 'Aquí cae lo que escanees' : 'Seguir llenando esta estiba'}">E${e.n}${i === rx.act && !e.cerrada ? '<small>actual</small>' : ''}</button>
           <span class="rx-est-i"><b class="rx-est-q">${rxQtyTxt(e)}</b>${(e.lotes || []).length > 1 ? ` <span class="tag amar">${e.lotes.length} lotes${rxVencs(e).length > 1 ? ` · ${rxVencs(e).length} venc.` : ''}</span>` : ''}
             <span class="rx-est-l">${rxLotesTxt(e)}</span>
@@ -17900,25 +17917,29 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           <button class="icono icono-claro" aria-label="Quitar la estiba ${e.n}" title="Quitar la estiba" onclick="rxQuitarEstiba(${i})">${ICONOS.cerrar}</button></span>
           ${(e.movs || []).length ? `<details class="rx-movs" ${rx.verMovs === e.n ? 'open' : ''} ontoggle="rxVerMovs(${e.n}, this.open)"><summary>Ver lo cargado (${e.movs.length})</summary>
             <ol class="rx-movs-l">${e.movs.map((m, k) => `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${suelto ? 'und' : 'cj'}` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
-              <button type="button" class="icono icono-claro rx-movs-x" aria-label="Quitar esta carga" title="Quitar" onclick="rxQuitarMov(${i}, ${k})">${ICONOS.cerrar}</button></li>`).join('')}</ol></details>` : ''}</div>` : '').join('')}</div>`
-          : `<span class="small muted">Todavía no has ${suelto ? 'agregado cantidad' : 'escaneado cajas'} de este producto.</span>`}
-      </div>
-      <label class="rx-chk rx-impagr"><input type="checkbox" ${rxImpAgr() ? 'checked' : ''} onchange="guardarLS('rxImpAgr', this.checked ? 1 : 0); rxPintar()"> Imprimir el rótulo al tocar «Agregar» ${ayudaHtml('Prendido: al tocar «Agregar» (o «Repetir») lo que escribiste queda como una estiba y su rótulo sale enseguida; lo siguiente va en una estiba nueva. Apagado: se va sumando a la misma estiba y la imprimes tú con «Imprimir». Lo que escaneas caja por caja no imprime solo. «+ Nueva estiba» cierra la estiba sin imprimir.')}</label>
-      <div class="rx-bots">
-        <button class="btn btn-sec" onclick="rxNuevaEstiba()" ${ests.length ? '' : 'disabled'}>+ Nueva estiba</button>
-        <span class="rx-copias"><label for="rxCop" class="small muted">Copias</label><button type="button" aria-label="Menos copias" onclick="rxCopias((rx.copias||1)-1)">−</button><input id="rxCop" type="number" inputmode="numeric" min="1" max="50" value="${rx.copias || 1}"
-          oninput="rxCopias(this.value, true)" onblur="this.value=rx.copias||1" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); const s=$('rxScan'); if (s) s.focus(); }"><button type="button" aria-label="Más copias" onclick="rxCopias((rx.copias||1)+1)">+</button></span>
-        <span class="flex1"></span>
-        <button id="rxFin" class="btn btn-ent" onclick="rxTermine()" ${ests.length ? '' : 'disabled'}>Terminé este producto</button>
-      </div>
+              <button type="button" class="icono icono-claro rx-movs-x" aria-label="Quitar esta carga" title="Quitar" onclick="rxQuitarMov(${i}, ${k})">${ICONOS.cerrar}</button></li>`).join('')}</ol></details>` : ''}</div>` : '').join('')}</div>
+      </div>` : ''}
       <details class="small"><summary>Novedad (opcional)</summary><input id="rxNov" class="campo mt4" placeholder="Ej. 2 cajas golpeadas" value="${esc(rx.novedad || '')}" oninput="rx.novedad=this.value; guardarRx()"></details>`;
   }
   // Caja / cava: lo que da la multiplicación mientras se escribe (3 cj × 12 und = 36 und)
   const rxCalcTxt = (cj, und) => (cj > 0 && und > 0) ? `<b>${rxN(cj)}</b> cj × <b>${rxN(und)}</b> und = <b class="rx-calc-t">${rxN(cj * und)} und</b>` : '';
   function rxCalc() {
     const c = $('rxCalc'); if (!c) return;
+    if ($('rxPB')) {   // peso variable: báscula − estiba − cavas = neto
+      const q = rxPesos();
+      c.innerHTML = q.nc > 0 && q.pb > 0 ? `<b class="rx-calc-t ${q.neto > 0 ? '' : 'txt-rojo'}">${rxN(+q.neto.toFixed(2))} kg</b> neto = ${rxN(q.pb)} − ${rxN(q.pe)} estiba − ${rxN(q.nc)} × ${rxN(q.pc)} cava` : '';
+      return;
+    }
     c.innerHTML = rxCalcTxt(Math.round(num(($('rxCj') || {}).value) || 0), Math.round(num(($('rxUnd') || {}).value) || 0));
   }
+  // Peso variable: lo escrito en pantalla (peso de la cava, cavas, peso de la estiba y báscula) y el neto
+  function rxPesos() {
+    const v = id => num(($(id) || {}).value) || 0;
+    const pc = v('rxPC'), nc = Math.round(v('rxNC')), pe = v('rxPE'), pb = v('rxPB');
+    return { pc, nc, pe, pb, neto: +(pb - pe - pc * nc).toFixed(3) };
+  }
+  // Peso de la cava y de la estiba de este producto: quedan escritos para la próxima vez (en este equipo)
+  const rxPesoMem = () => (rx && rxMem('rxPesos')[rx.codigo]) || { pc: '', pe: '' };
   // Imprimir al agregar (se recuerda en este equipo; viene prendido)
   const rxImpAgr = () => leerLS('rxImpAgr') !== 0;
   // Copias del rótulo: se escriben o con − / +
@@ -17981,11 +18002,14 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
   // Al campo de cantidad (suelto o peso a mano) o al lector
   function rxFocoCant() {
-    const c = $('rxCantS') || (rxSuelto() ? $('rxKg') : null) || $('rxScan');
+    rxArriba();
+    const c = $('rxCantS') || (rxSuelto() ? $('rxKg') : null) || ($('rxPC') ? (rxPesoMem().pc !== '' ? $('rxNC') : $('rxPC')) : null) || $('rxScan');
     if (c) { c.focus(); if (c.select) try { c.select(); } catch (e) {} }
   }
   function rxPintar() {
     const a = $('rxActual'); if (a) a.innerHTML = rxActualHtml();
+    // Se escogió otro producto: en pantalla pequeña se sube para que quede todo a la vista
+    const cod = rx && rx.codigo; if (cod && rxPintar.cod !== cod) rxArriba(); rxPintar.cod = cod;
     const filas = rxFilas();
     const d = document.querySelector('.rx-der .rx-tabla'); if (d) d.outerHTML = rxTablaHtml(filas);
     const v = $('rxAv'); if (v) v.outerHTML = rxAvanceHtml(filas);   // el avance de arriba también, en cada lectura
@@ -18066,8 +18090,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     } else if (!rx.codigo) rx = rxPara(p.id);
     if (g && rx.tipo === 'PESO' && g.kg == null) {   // etiqueta GS1 sin peso en un producto de peso variable: lote y vence sí, el peso a mano
       if (g.lote) rx.lote = g.lote; if (g.vence) rx.venc = g.vence;
-      guardarRx(); rxPintar(); const k = $('rxKg'); if (k) k.focus();
-      return rxMsg('La etiqueta trae lote y vencimiento pero no el peso: escribe los kg y da Enter.');
+      guardarRx(); rxPintar(); rxFocoProd();
+      return rxMsg('La etiqueta trae lote y vencimiento pero no el peso: escribe los pesos y da Enter.');
     }
     // Suelto por unidad: el código dice qué producto es; la cantidad se escribe (o la trae la etiqueta GS1)
     if (rx.tipo === 'NORMAL' && rxSuelto() && !(g && g.cantidad > 0)) {
@@ -18077,15 +18101,23 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     }
     if (g) return rxSumar({ gs1: true, raw: t, lote: g.lote || rx.lote, venc: g.vence || rx.venc, kg: g.kg, libras: g.libras, serial: g.serial, cajas: rxSuelto() && g.cantidad > 0 ? g.cantidad : 1 });
     // Código normal: si es de peso variable, falta el peso; si no, suma 1 caja
-    if (rx.tipo === 'PESO') { guardarRx(); rxPintar(); rxMsg(`${esc(p.id)} · ${esc(p.nombre)}: escribe los kg y da Enter (o escanea la etiqueta GS1 de la caja).`); rxFocoProd(); return; }
+    if (rx.tipo === 'PESO') { guardarRx(); rxPintar(); rxMsg(`${esc(p.id)} · ${esc(p.nombre)}: escribe los pesos y da Enter (o escanea la etiqueta GS1 de la caja).`); rxFocoProd(); return; }
     rxSumar({ gs1: false, raw: t, lote: rx.lote, venc: rx.venc, cajas: 1 });
   }
   function rxManual() {
     if (!rx.codigo) return rxMal('Primero escanea o escoge el producto.');
-    if (rx.tipo === 'PESO') {
-      const kg = num(($('rxKg') || {}).value), cj = rxSuelto() ? 0 : Math.max(1, Math.round(num(($('rxCjKg') || {}).value) || 1));
+    if (rx.tipo === 'PESO' && rxSuelto()) {
+      const kg = num(($('rxKg') || {}).value);
       if (!(kg > 0)) { if ($('rxKg')) $('rxKg').focus(); return rxMal('Escribe los kg.'); }
-      return rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, kg, cajas: cj, manual: true });
+      return rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, kg, cajas: 0, manual: true });
+    }
+    if (rx.tipo === 'PESO') {
+      const q = rxPesos(), foco = id => { const x = $(id); if (x) { x.focus(); if (x.select) x.select(); } };
+      if (!(q.nc > 0)) { foco('rxNC'); return rxMal('Escribe cuántas cajas o cavas.'); }
+      if (!(q.pb > 0)) { foco('rxPB'); return rxMal('Escribe el peso de la báscula.'); }
+      if (!(q.neto > 0)) { foco('rxPB'); return rxMal('El peso neto da 0 o menos. Revisa los pesos.'); }
+      const m = rxMem('rxPesos'); m[rx.codigo] = { pc: q.pc || '', pe: q.pe || '' }; guardarLS('rxPesos', m);
+      return rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, kg: q.neto, cajas: q.nc, pc: q.pc, pe: q.pe, manual: true });
     }
     if (rxSuelto()) {
       const n = +num(($('rxCantS') || {}).value || 0);
@@ -18133,8 +18165,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (l.raw) e.lecturas.push(l.raw);
     // Lo cargado, uno por uno (para verlo y quitar el que esté mal)
     if (!e.movs) e.movs = [];
-    e.movs.push({ c, kg, lote: l.lote, venc: l.venc, raw: l.raw || '', gs1: !!l.gs1 });
-    rx.rep = l.manual ? { cajas: l.cajas, kg: l.kg || 0 } : rx.rep;   // para «Repetir» lo mismo
+    // Peso variable escrito a mano: el peso de la cava y el de la estiba van al rótulo
+    if (l.pc != null) { e.pc = l.pc || 0; e.pe = +((e.pe || 0) + (l.pe || 0)).toFixed(3); }
+    e.movs.push({ c, kg, lote: l.lote, venc: l.venc, raw: l.raw || '', gs1: !!l.gs1, pe: l.pe || 0 });
+    rx.rep = l.manual ? { cajas: l.cajas, kg: l.kg || 0, pc: l.pc, pe: l.pe } : rx.rep;   // para «Repetir» lo mismo
     if (e.etq) e.cambio = true;   // ya tenía rótulo: hay que reimprimirlo
     if (loteNuevo && rxVencs(e).length > 1) e.vencRotulo = '';   // apareció otro vencimiento: se vuelve a preguntar al imprimir
     rx.pend = null;
@@ -18144,7 +18178,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       e.cerrada = true; rx.act = -1;
       guardarRx(); pitido(); rxPintar();
       rxImprimir(rx.estibas.indexOf(e), true);
-      if (rxSuelto()) setTimeout(rxFocoCant, 0); else { const s = $('rxScan'); if (s) s.focus(); }
+      rxFocoCant();
       return;
     }
     guardarRx(); pitido(); rxPintar();
@@ -18156,7 +18190,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   const rxRepTxt = () => { const r = rx.rep; if (!r) return ''; return rx.tipo === 'PESO' ? `${rxSuelto() ? '' : r.cajas + ' cj · '}${rxN(r.kg)} kg` : `${rxN(r.cajas)} ${rxSuelto() ? 'und' : 'cj'}`; };
   function rxRepetir() {
     if (!rx || !rx.rep || !rx.codigo) return;
-    rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, cajas: rx.rep.cajas, kg: rx.rep.kg, manual: true });
+    rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, cajas: rx.rep.cajas, kg: rx.rep.kg, pc: rx.rep.pc, pe: rx.rep.pe, manual: true });
   }
   // Quitar una carga que quedó mal (de la lista de la estiba)
   function rxQuitarMov(i, k) {
@@ -18164,6 +18198,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const lt = e.lotes.find(x => rxClave(x.lote, x.venc) === rxClave(m.lote, m.venc));
     if (lt) { lt.cajas = +(lt.cajas - m.c).toFixed(3); lt.kg = +(lt.kg - m.kg).toFixed(3); if (!(lt.cajas > 0) && !(lt.kg > 0.0001)) e.lotes.splice(e.lotes.indexOf(lt), 1); }
     e.cajas = +(e.cajas - m.c).toFixed(3); e.kg = +(e.kg - m.kg).toFixed(3);
+    if (m.pe) e.pe = Math.max(0, +((e.pe || 0) - m.pe).toFixed(3));
     if (e.cajas < 0) e.cajas = 0; if (e.kg < 0.0001) e.kg = 0;
     if (m.raw) { const j = (e.lecturas || []).indexOf(m.raw); if (j >= 0) e.lecturas.splice(j, 1); }
     e.movs.splice(k, 1);
@@ -18233,9 +18268,17 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     rx = rxPara(cod); guardarRx(); rxPintar(); rxMsg('');
     rxFocoProd();
   }
-  // Producto escogido: si no hay lote o vencimiento, ahí; si no, a la cantidad
+  // Producto escogido: si no hay lote o vencimiento, ahí; si no, a la cantidad. En pantalla pequeña el lector queda arriba
+  // para ver todo el recibo sin bajar.
+  function rxArriba() {
+    if (esAncho()) return;
+    const l = document.querySelector('.rx-lector'); if (!l) return;
+    const y = l.getBoundingClientRect().top + window.pageYOffset - 6;
+    if (Math.abs(window.pageYOffset - y) > 4) window.scrollTo(0, y);
+  }
   function rxFocoProd() {
-    const x = !rx.lote ? $('rxLote') : !rx.venc ? $('rxVen') : ($('rxCantS') || $('rxKg') || $('rxCj'));
+    rxArriba();
+    const x = !rx.lote ? $('rxLote') : !rx.venc ? $('rxVen') : ($('rxCantS') || $('rxKg') || ($('rxPC') && (rxPesoMem().pc !== '' ? $('rxNC') : $('rxPC'))) || $('rxCj'));
     if (x) { x.focus(); if (x.select) try { x.select(); } catch (e) {} }
   }
 
@@ -18287,10 +18330,38 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // R = el borrador de un producto (el de pantalla o uno guardado en el equipo); rec = su recibo
   function rxDatosEtqDe(R, rec, e) {
     const base = { codigo: R.codigo, recibo: rec.fecha || hoyISO(), vencimiento: rxVencRot(e), responsable: ses.nombre, usuario: ses.nombre };
+    const n = rxNumEst(R, rec, e); if (n) base.estibaN = n;
     // Suelto: el rótulo lleva 1 en cajas (en peso, los kg; en unidades, la cantidad)
+    const nc = R.suelto ? 1 : e.cajas, pc = R.suelto ? 0 : (e.pc || 0), pe = e.pe || 0;
     return R.tipo === 'PESO'
-      ? Object.assign({ tipo: 'PESO', numCavas: R.suelto ? 1 : e.cajas, pesoCava: 0, pesoEstiba: 0, pesoBascula: +e.kg.toFixed(2) }, base)
+      ? Object.assign({ tipo: 'PESO', numCavas: nc, pesoCava: pc, pesoEstiba: pe, pesoBascula: +(e.kg + pe + pc * nc).toFixed(2) }, base)
       : Object.assign({ tipo: 'NORMAL', cajas: R.suelto ? 1 : e.cajas, undXCaja: R.suelto ? e.cajas : R.undX }, base);
+  }
+  // Número de estiba en el rótulo («ESTIBA 2»): solo cuando de este producto hay (o vienen) varias estibas en el recibo.
+  // Cuenta también las que ya se guardaron antes en el recibo. 0 = el rótulo va sin número.
+  function rxNumEst(R, rec, e) {
+    const antes = rxEstGuardadas(R.codigo, rec);
+    const total = antes + R.estibas.filter(x => x.cajas > 0 || x.kg > 0).length;
+    return R.masEst === true || total > 1 ? antes + e.n : 0;
+  }
+  function rxEstGuardadas(cod, rec) {
+    const s = new Set(); (rec.items || []).forEach(i => { if (!i.pendiente && i.codigo === cod) (i.etiquetas || []).forEach(id => s.add(id)); });
+    return s.size;
+  }
+  // Antes de imprimir la primera estiba de un producto: ¿es la única o vienen más? (se pregunta una sola vez por producto)
+  function rxPreguntarMas(luego) {
+    const p = prodDe(rx.codigo) || {};
+    rxPreguntarMas.luego = luego;
+    abrirModal(`<div class="fila-sb"><span class="h2">¿Es la única estiba?</span>${btnCerrar()}</div>
+      <span class="mt8">De <b>${esc(rx.codigo)} · ${esc(p.nombre || '')}</b>, ¿esta es la única estiba o faltan más por agregar?</span>
+      <span class="muted small mt4">Si faltan más, cada rótulo sale con su número de estiba arriba (Estiba 1, Estiba 2…).</span>
+      <div class="dos mt16"><button id="rxMasNo" class="btn btn-pri btn-xl" onclick="rxRespMas(false)">Es la única</button>
+        <button id="rxMasSi" class="btn btn-sec btn-xl" onclick="rxRespMas(true)">Faltan más</button></div>`);
+    setTimeout(() => { const b = $('rxMasNo'); if (b) b.focus(); }, 0);
+  }
+  function rxRespMas(si) {
+    rx.masEst = !!si; guardarRx(); cerrarModal();
+    const f = rxPreguntarMas.luego; rxPreguntarMas.luego = null; if (f) f();
   }
   // Crea el rótulo de la estiba (o lo corrige si cambió) y devuelve el rótulo. guardar(): deja anotado el número en el equipo de una vez
   async function rxRotuloDe(R, rec, e, guardar) {
@@ -18330,12 +18401,14 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   async function rxImprimir(i, alAgregar) {
     const e = rx.estibas[i]; if (!e || !(e.cajas > 0 || e.kg > 0)) return;
     if (rxVencs(e).length > 1 && !rxVencRot(e)) return rxPedirVenc([e], () => rxImprimir(i, alAgregar));
+    // Primera estiba de este producto: se pregunta si es la única (sin número) o vienen más (con número)
+    if (!e.etq && rx.masEst === undefined && rxEstGuardadas(rx.codigo, rcAct) + rx.estibas.filter(x => x.cajas > 0 || x.kg > 0).length === 1) return rxPreguntarMas(() => rxImprimir(i, alAgregar));
     try {
       const r = await rxRotulo(e);
       rxPintar();
       imprimirRotulo([r], Math.max(1, rx.copias || 1), leerLS('rtTam') === '10x15' ? '10x15' : 'carta');
-      if (alAgregar && rxSuelto()) rxFocoCant();
-      rxMsg(`Estiba ${e.n}: ${rxQtyTxt(e)}. Rótulo ${esc(r.id)} enviado a imprimir (${rx.copias || 1} copia${(rx.copias || 1) === 1 ? '' : 's'}).${alAgregar ? ' Lo siguiente va en una estiba nueva.' : ''}`, 'bien');
+      if (alAgregar) rxFocoCant();
+      rxMsg(`Estiba ${e.n}: ${rxQtyTxt(e)}. Rótulo ${esc(r.id)} enviado a imprimir.${alAgregar ? ' Lo siguiente va en una estiba nueva.' : ''}`, 'bien');
     } catch (err) { rxMal(rxSinSenal(err) ? 'Sin señal: el rótulo no se puede crear ahora. Sigue contando y toca «Terminé este producto»: queda guardado en el equipo y los rótulos se imprimen cuando vuelva la señal.' : esc(err.message)); }
   }
 
@@ -18367,7 +18440,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     ests.forEach(e => e.lotes.forEach(l => {
       const k = rxClave(l.lote, l.venc), g = grupos[k] || (grupos[k] = { lote: l.lote, vencimiento: l.venc, partes: [], etiquetas: [], cantidad: 0 });
       const mixta = e.lotes.length > 1, sue = !!R.suelto;   // suelto: 1 en cajas (peso: los kg; unidades: la cantidad)
-      g.partes.push(Object.assign(R.tipo === 'PESO' ? { pc: 0, nc: sue ? 1 : l.cajas, pe: 0, pb: +l.kg.toFixed(2), neto: +l.kg.toFixed(2) } : sue ? { cajas: 1, und: l.cajas } : { cajas: l.cajas, und: R.undX },
+      const pc = sue ? 0 : (e.pc || 0), pe = e.lotes.indexOf(l) === 0 ? (e.pe || 0) : 0, nc = sue ? 1 : l.cajas;   // la estiba se pesa una vez: va con el primer lote
+      g.partes.push(Object.assign(R.tipo === 'PESO' ? { pc, nc, pe, pb: +(l.kg + pe + pc * nc).toFixed(2), neto: +l.kg.toFixed(2) } : sue ? { cajas: 1, und: l.cajas } : { cajas: l.cajas, und: R.undX },
         { lote: l.lote, venc: l.venc, estiba: e.n, etiqueta: e.etq, mixta, vencRotulo: rxVencRot(e), lecturas: (e.lecturas || []).length }, sue ? { suelto: true } : {}));
       if (g.etiquetas.indexOf(e.etq) < 0) g.etiquetas.push(e.etq);
       g.cantidad = +(g.cantidad + cant(l)).toFixed(3);
@@ -18391,10 +18465,172 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       return rxMal(esc(err.message));
     }
     rcAct = res.rec;
+    rxFotosAsignar(rx, rcAct);
     const sinImprimir = res.nuevos.filter(r => r && r.id);
     rotulos = sinImprimir.slice().reverse().concat(rotulos || []);
     rx = rxVacio(); guardarRx(); pitido(); pintarApp();
     if (sinImprimir.length) preguntarImpresion(sinImprimir); else toast('Producto guardado en el recibo', 'ok');
+  }
+
+  /* ----- Foto del lote y el vencimiento: se lee lo que dice (lote y fecha) y se llenan solos. La foto queda guardada
+     con el producto y se ve en Calidad ----- */
+  const OCR_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  const rxOcr = { leyendo: false, worker: null, cargando: null };
+  // Fotos tomadas en este equipo mientras se recibe: { recId, codigo, lote, venc, archivo, id (ya subida) }
+  let rxFotosLV = [];
+  function rxOcrCargar() {
+    if (rxOcr.worker) return Promise.resolve(rxOcr.worker);
+    if (rxOcr.cargando) return rxOcr.cargando;
+    const url = window.OCR_URL || OCR_URL;
+    rxOcr.cargando = (window.Tesseract ? Promise.resolve() : cargarScript(url).catch(() => { throw new Error('No se pudo cargar el lector de fotos: ' + url); }))
+      .then(() => {
+        const r = window.OCR_RUTAS || {};   // otras rutas para el lector (si algún día se sirve desde la app)
+        return window.Tesseract.createWorker('eng', 1, Object.assign({}, r));
+      })
+      .then(w => { rxOcr.worker = w; rxOcr.cargando = null; return w; })
+      .catch(err => { rxOcr.cargando = null; throw err; });
+    return rxOcr.cargando;
+  }
+  // Foto en gris y con más contraste: se lee mejor la tinta de las fechas
+  async function rxOcrImagen(f) {
+    try {
+      const img = await createImageBitmap(f);
+      const k = Math.min(2, 1800 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height), a = d.data;
+      let min = 255, max = 0;
+      for (let i = 0; i < a.length; i += 4) { const g = (a[i] * 0.3 + a[i + 1] * 0.59 + a[i + 2] * 0.11) | 0; a[i] = g; if (g < min) min = g; if (g > max) max = g; }
+      const r = Math.max(1, max - min);
+      for (let i = 0; i < a.length; i += 4) { const g = Math.round((a[i] - min) * 255 / r); a[i] = a[i + 1] = a[i + 2] = g; }
+      x.putImageData(d, 0, 0);
+      return c;
+    } catch (e) { return f; }
+  }
+  async function rxFotoLote(inp) {
+    const f = inp.files && inp.files[0]; inp.value = '';
+    if (!f || !rx || !rx.codigo || rxOcr.leyendo) return;
+    const foto = { recId: rcAct.id, codigo: rx.codigo, lote: '', venc: '', archivo: null, id: null };
+    rxFotosLV.push(foto);
+    rxOcr.leyendo = true; rxPintar(); rxMsg('Leyendo la foto…');
+    let leido = { lote: '', venc: '' };
+    try {
+      foto.archivo = typeof comprimir === 'function' ? await comprimir(f) : f;
+      const w = await rxOcrCargar();
+      const r = await w.recognize(await rxOcrImagen(f));
+      leido = leerLoteVence((r && r.data && r.data.text) || '');
+    } catch (err) {
+      registrarError('No se pudo leer la foto del lote y el vencimiento', String((err && err.message) || err), 'Recibidor');
+    }
+    rxOcr.leyendo = false;
+    if (!rx || rx.codigo !== foto.codigo) { rxPintar(); return rxFotoSubir(foto); }
+    if (leido.lote && rx.lote !== 'SIN LOTE') rx.lote = leido.lote;
+    if (leido.venc) rx.venc = leido.venc;
+    foto.lote = rx.lote; foto.venc = rx.venc;
+    guardarRx(); rxPintar();
+    if (leido.lote || leido.venc) rxMsg(`Leído de la foto: ${leido.lote ? `lote <b>${esc(leido.lote)}</b>` : ''}${leido.lote && leido.venc ? ' · ' : ''}${leido.venc ? `vence <b>${fFecha(leido.venc)}</b>` : ''}. Revisa que esté bien.`, 'bien');
+    else rxMal('No se alcanzó a leer el lote ni la fecha en la foto. Escríbelos.');
+    if (rx.pend && rx.lote && rx.venc) rxSeguir(); else rxFocoProd();
+    rxFotoSubir(foto);
+  }
+  // Sube la foto al recibo (todavía sin línea); cuando se guarda el producto pasa a su línea
+  async function rxFotoSubir(foto) {
+    if (foto.id || !foto.archivo) return;
+    try {
+      foto.id = await llamar('bdSubirFotoLote', { recepcionId: foto.recId, archivo: foto.archivo, nombre: 'lote-' + foto.codigo + '.jpg',
+        nota: `Lote y vencimiento · ${foto.codigo}`, usuario: ses.nombre });
+    } catch (e) { /* sin señal: se vuelve a intentar al guardar el producto */ }
+  }
+  // Producto guardado: sus fotos de lote quedan en la línea de ese lote (o en la primera del producto)
+  async function rxFotosAsignar(R, rec) {
+    const mias = rxFotosLV.filter(f => f.recId === rec.id && f.codigo === R.codigo);
+    if (!mias.length) return;
+    rxFotosLV = rxFotosLV.filter(f => mias.indexOf(f) < 0);
+    const lineas = rec.items.filter(i => !i.pendiente && i.codigo === R.codigo);
+    for (const f of mias) {
+      await rxFotoSubir(f);
+      if (!f.id || !lineas.length) continue;
+      const it = lineas.find(i => String(i.lote || '').toUpperCase() === String(f.lote || '').toUpperCase()) || lineas[0];
+      try { await llamar('bdAsignarEvidencias', { ids: [f.id], itemId: it.id }); it.fotos = (it.fotos || 0) + 1; rec.evidencias = (rec.evidencias || 0); } catch (e) { /* queda en las fotos del recibo */ }
+    }
+  }
+
+  // Lote y vencimiento en el texto leído de una foto. La fecha de vencimiento es la que va después de VENCE / VTO / EXP / FV…;
+  // si no dice, la más lejana (la de fabricación es la más cercana). Día antes que mes, como en Colombia.
+  const MESES_OCR = { ENE: 1, JAN: 1, FEB: 2, MAR: 3, ABR: 4, APR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8, AUG: 8, SEP: 9, SET: 9, OCT: 10, NOV: 11, DIC: 12, DEC: 12 };
+  function leerLoteVence(texto) {
+    const t = String(texto || '').toUpperCase().replace(/[|]/g, '1').replace(/[“”"']/g, '');
+    const fechas = [];
+    const poner = (d, m, y, i) => {
+      d = +d; m = +m; y = +y; if (y < 100) y += 2000;
+      if (m > 12 && d <= 12) { const x = d; d = m; m = x; }
+      if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 2015 && y <= 2045)) return;
+      const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (isNaN(new Date(iso + 'T12:00:00').getTime())) return;
+      fechas.push({ iso, i });
+    };
+    const finMes = (m, y) => { y = +y < 100 ? +y + 2000 : +y; return new Date(y, +m, 0).getDate(); };
+    let m;
+    // 15/05/2027 · 15.05.27 · 15-05-2027 · 15 05 27
+    const r1 = /(?<![\d])(\d{1,2})\s?[\/.\-\s]\s?(\d{1,2})\s?[\/.\-\s]\s?(\d{4}|\d{2})(?![\d])/g;
+    while ((m = r1.exec(t))) poner(m[1], m[2], m[3], m.index);
+    // 2027-05-15 · 2027/05/15
+    const r2 = /(?<![\d])(20\d{2})\s?[\/.\-]\s?(\d{1,2})\s?[\/.\-]\s?(\d{1,2})(?![\d])/g;
+    while ((m = r2.exec(t))) poner(m[3], m[2], m[1], m.index);
+    // 15 MAY 2027 · 15MAY27 · MAY 2027 (solo mes y año: último día del mes)
+    const r3 = /(?:(\d{1,2})\s?[\/.\-]?\s?)?(ENE|JAN|FEB|MAR|ABR|APR|MAY|JUN|JUL|AGO|AUG|SEP|SET|OCT|NOV|DIC|DEC)[A-Z]*\.?\s?[\/.\-]?\s?(\d{4}|\d{2})(?![\d])/g;
+    while ((m = r3.exec(t))) { const mm = MESES_OCR[m[2]]; poner(m[1] || finMes(mm, m[3]), mm, m[3], m.index); }
+    // 150527 o 15052027 justo después de VENCE / VTO / EXP / FV
+    const r4 = /(?:VENC\w*|VTO|V\.?T\.?O|EXP\w*|F\.?\s?V\.?|CAD\w*)\s*[:.\-]?\s*(\d{2})(\d{2})(\d{4}|\d{2})(?![\d])/g;
+    while ((m = r4.exec(t))) poner(m[1], m[2], m[3], m.index);
+    let venc = '';
+    if (fechas.length) {
+      // La que va después de la palabra de vencimiento (lo más cerca)
+      const claves = []; const rk = /VENC|VTO|V\.T\.O|EXP|F\.?\s?V[\s.:]|CAD|CONSUM|BEST|USE BY|BB/g;
+      while ((m = rk.exec(t))) claves.push(m.index);
+      let mejor = null;
+      claves.forEach(k => fechas.forEach(f => { const dd = f.i - k; if (dd >= 0 && dd < 40 && (!mejor || dd < mejor.dd)) mejor = { dd, f }; }));
+      venc = mejor ? mejor.f.iso : fechas.map(f => f.iso).sort().pop();
+    }
+    // Lote: lo que sigue a LOTE / LOT / L: / BATCH
+    let lote = '';
+    const rl = /(?:^|[^A-Z])(?:LOTE|LOT|BATCH|LT|L)\s*(?:N[O°º]\.?\s*)?[:.#\-]?\s*([A-Z0-9][A-Z0-9\-\/]{1,19})/g;
+    while ((m = rl.exec(t))) {
+      const c = m[1].replace(/[\/\-]+$/, '');
+      if (c.length < 2 || !/\d/.test(c)) continue;                          // un lote lleva al menos un número
+      if (/^\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}$/.test(c)) continue;        // eso es una fecha
+      lote = c; break;
+    }
+    return { lote, venc };
+  }
+
+  /* ----- Agregar un código de barras que le falta al producto (del producto, de la caja o GS1-128) ----- */
+  function rxAgregarEan() {
+    const p = rx && prodDe(rx.codigo); if (!p) return;
+    const ops = [['', 'Del producto (EAN 13)', p.codigoBarras], ['ean14', 'De la caja (EAN 14)', p.ean14], ['gs1', 'GS1-128 (etiqueta larga)', p.gs1]];
+    const primero = (ops.find(o => !o[2]) || ops[0])[0];
+    abrirModal(`<div class="fila-sb"><span class="h2">Agregar código de barras</span>${btnCerrar()}</div>
+      <span class="muted small mt4">${esc(p.id)} · ${esc(p.nombre)}</span>
+      <div class="rx-ean-ops mt12" role="radiogroup" aria-label="¿Qué código es?">${ops.map(([k, t, ya]) => `<label class="opcion"><input type="radio" name="rxEanT" value="${k}" ${k === primero ? 'checked' : ''}>
+        <span>${t}${ya ? `<small>Ya tiene ${esc(ya)}: se cambia</small>` : ''}</span></label>`).join('')}</div>
+      <div class="rx-ean-in mt12"><input id="rxEanIn" class="campo" autocomplete="off" spellcheck="false" placeholder="Escanéalo o escríbelo" onkeydown="if (event.key === 'Enter') { event.preventDefault(); rxEanOk(); }">${botonCamara('rxEanIn', 'rx-cam')}</div>
+      <div class="dos mt16"><button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button><button id="rxEanOk" class="btn btn-pri btn-xl" onclick="rxEanOk()">Guardar</button></div>`);
+    setTimeout(() => { const x = $('rxEanIn'); if (x) x.focus(); }, 0);
+  }
+  async function rxEanOk() {
+    const c = document.querySelector('input[name="rxEanT"]:checked'), campo = c ? c.value : '';
+    let v = String(($('rxEanIn') || {}).value || '').trim();
+    const g = leerGs1(v);
+    if (g && (g.gtin || g.gtinContenido)) v = g.gtin || g.gtinContenido;   // etiqueta GS1-128: se guarda el código del producto que trae (01)
+    v = v.replace(/\s+/g, '');
+    if (!/^\d{8,14}$/.test(v)) return errForm('El código debe tener entre 8 y 14 números. Escanéalo otra vez.');
+    const b = $('rxEanOk'); b.disabled = true; b.textContent = 'Guardando…';
+    try {
+      const r = await llamar('bdGuardarEan', { codigo: rx.codigo, ean: v, campo, usuario: ses.nombre });
+      if (r && r.productos) ini.productos = r.productos;
+      cerrarModal(); rxPintar(); toast('Código guardado en el producto', 'ok');
+    } catch (err) { errForm(err.message); b.disabled = false; b.textContent = 'Guardar'; }
   }
 
   /* ----- Guardado en el equipo sin señal: nada se pierde. Se sube solo cuando vuelve la señal (y ahí se imprimen los rótulos) ----- */
