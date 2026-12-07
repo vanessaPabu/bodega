@@ -674,6 +674,17 @@
     if (f.getFullYear() !== a || f.getMonth() !== mes - 1 || f.getDate() !== d || a < 2000 || a > 2100) return '';
     return `${a}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
+  // Vencimiento con solo mes y año (05/27, 05/2027): vale hasta el último día de ese mes (30, 31, 28 o 29)
+  function mesAnioAIso(t) {
+    const v = String(t || '').replace(/\D/g, '');
+    let mes, a;
+    if (v.length === 4) { mes = +v.slice(0, 2); a = 2000 + +v.slice(2); }
+    else if (v.length === 6 && /^20/.test(v.slice(2))) { mes = +v.slice(0, 2); a = +v.slice(2); }
+    else return '';
+    if (!(mes >= 1 && mes <= 12) || a < 2000 || a > 2100) return '';
+    const d = new Date(a, mes, 0).getDate();
+    return `${a}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
   function mejorarFechas() {
     document.querySelectorAll('input[type="date"]:not([data-fecha])').forEach(d => {
       d.dataset.fecha = '1';
@@ -713,8 +724,8 @@
         avisar(iso !== antes && (iso || !t.value));
       });
       t.addEventListener('blur', () => {
-        // Año de 2 números: 12/02/27 → 12/02/2027
-        const iso = textoAIso(t.value);
+        // Año de 2 números: 12/02/27 → 12/02/2027. Solo mes y año (05/27 o 05/2027): el último día de ese mes
+        const iso = textoAIso(t.value) || mesAnioAIso(t.value);
         if (iso) { t.value = isoATexto(iso); t.classList.remove('fecha-mal'); }
         else if (t.value) t.classList.add('fecha-mal');
         if (d.value !== iso) { d.value = iso; avisar(true); }
@@ -1892,7 +1903,10 @@
   let rcAct = null;           // factura abierta (con sus productos)
   let rcEdit = null;          // id del producto que se está corrigiendo
   let rcCal = null;           // datos de calidad
-  let rcFiltro = { desde: '', hasta: '', q: '', solo: false, ver: 'ABIERTA' };
+  // q: buscador de la lista de facturas · cq: buscador de Calidad e Inventario (cada uno el suyo)
+  // hastaHoy: «Hasta» no se ha cambiado a mano, así que siempre es hoy (aunque la app lleve días abierta)
+  // sede: la de Calidad e Inventario (null = la sede con la que se entró; '' = todas)
+  let rcFiltro = { desde: '', hasta: '', q: '', cq: '', solo: false, ver: 'ABIERTA', hastaHoy: true, sede: null };
   let colaRot = null;         // productos de una factura que se van a rotular uno tras otro
 
   const isoDe = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1947,7 +1961,7 @@
 
   let rcPide = 0;
   // Lo que se le pide al servidor para la lista de facturas (también lo usa «en vivo»)
-  const rcParams = () => { const q = rcFiltro.q.trim(), ver = rcVer(); return { estado: ver, factura: q, limite: ver === 'ABIERTA' ? 1000 : q ? 300 : 150 }; };
+  const rcParams = () => { const q = rcFiltro.q.trim(), ver = rcVer(); return { estado: ver, factura: q, limite: ver === 'ABIERTA' ? 1000 : q ? 300 : 150, sedeId: ses.sedeId }; };
   function cargarRecepciones() {
     const n = ++rcPide;
     llamar('bdRecepciones', rcParams()).then(l => {
@@ -2950,10 +2964,8 @@
     if (completa && tanda.length) { toast('Rótulos de la factura listos. Elige cuáles imprimir.', 'ok'); elegirImpresion(); }
   }/* ================= CALIDAD: todo lo recibido en una tabla, con fotos ================= */
   function vistaCalidad() {
-    if (!rcFiltro.desde) {
-      rcFiltro.desde = isoDe(new Date(Date.now() - 30 * 864e5));
-      rcFiltro.hasta = hoyISO();
-    }
+    if (!rcFiltro.desde) rcFiltro.desde = isoDe(new Date(Date.now() - 30 * 864e5));
+    if (rcFiltro.hastaHoy || !rcFiltro.hasta) rcFiltro.hasta = hoyISO();
     if (rcCal === null) { cargarCalidad(); }
     const inv = rcTab === 'inventario';
     return `<div class="fila-sb wrap-f gap8"><span class="h2">${inv ? 'Inventario de lo recibido' : 'Calidad'}</span>
@@ -2961,24 +2973,46 @@
       <div class="filtros">
         <div><label class="lbl" for="cqDesde">Ingreso desde</label><input id="cqDesde" type="date" class="campo" value="${rcFiltro.desde}"></div>
         <div><label class="lbl" for="cqHasta">Hasta</label><input id="cqHasta" type="date" class="campo" value="${rcFiltro.hasta}"></div>
+        ${cqSedesHtml()}
         <div class="filtro-q"><label class="lbl" for="cqQ">Buscar (factura, proveedor, producto, lote)</label>
-          <input id="cqQ" class="campo" value="${esc(rcFiltro.q)}" autocomplete="off"></div>
-        <button class="btn btn-pri" onclick="rcFiltro.desde=$('cqDesde').value; rcFiltro.hasta=$('cqHasta').value; rcCal=null; pintarApp()">Buscar</button>
+          <input id="cqQ" class="campo" value="${esc(rcFiltro.cq)}" autocomplete="off"></div>
+        <button class="btn btn-pri" onclick="rcFiltro.desde=$('cqDesde').value; rcFiltro.hasta=$('cqHasta').value; rcFiltro.hastaHoy = rcFiltro.hasta === hoyISO(); rcCal=null; pintarApp()">Buscar</button>
       </div>
       ${inv ? `<label class="fila gap8 small" style="cursor:pointer"><input type="checkbox" id="cqSolo" ${rcFiltro.solo ? 'checked' : ''}> Solo productos con diferencia o novedad</label>` : ''}
       <div id="calCaja">${rcCal ? tablaRc() : '<div class="cargando">Cargando…</div>'}</div>`;
   }
 
+  // Lo que se le pide al servidor para Calidad e Inventario (también lo usa «en vivo»)
+  function calParams() {
+    if (rcFiltro.hastaHoy || !rcFiltro.hasta) rcFiltro.hasta = hoyISO();
+    return { desde: rcFiltro.desde, hasta: rcFiltro.hasta };
+  }
+  // Filtro por sede: viene con la sede con la que se entró; «Todas» muestra las de la regional
+  const cqSede = () => (rcFiltro.sede === null ? (ses.sedeId || '') : rcFiltro.sede);
+  const cqDeSede = r => !cqSede() || (r.sedeId || '') === cqSede();
+  const cqSedeNom = id => (id ? nombreSede(id) : 'Sin sede');
+  function cqSedesHtml() {
+    const ids = [...new Set((ini.sedes || []).map(s => s.id).concat(rcCal ? rcCal.recepciones.map(r => r.sedeId || '') : []))].filter(Boolean);
+    if (ids.length < 2) return '';
+    const v = cqSede();
+    return `<div><label class="lbl" for="cqSede">Sede</label><select id="cqSede" class="campo" onchange="rcFiltro.sede=this.value; pagInicio('cal', 'invrc'); if ($('calCaja') && rcCal) $('calCaja').innerHTML = tablaRc()">
+      <option value="" ${v ? '' : 'selected'}>Todas las sedes</option>${ids.map(id => `<option value="${esc(id)}" ${id === v ? 'selected' : ''}>${esc(nombreSede(id))}</option>`).join('')}</select></div>`;
+  }
   function cargarCalidad() {
-    llamar('bdCalidad', { desde: rcFiltro.desde, hasta: rcFiltro.hasta })
+    llamar('bdCalidad', calParams())
       .then(d => { rcCal = d; if (vista === 'recibidor' && rcTab !== 'recibir') pintarApp(); })
-      .catch(e => { rcCal = { recepciones: [], items: [] }; toast(e.message, 'error'); });
+      .catch(e => {
+        // No se pudo traer: se dice en la tabla (no se deja vacía como si no hubiera nada) y se puede intentar otra vez
+        registrarError('No se pudo cargar Calidad', String((e && e.message) || e), 'Recibidor');
+        rcCal = { recepciones: [], items: [], error: textoUsuario(e.message) };
+        if (vista === 'recibidor' && rcTab !== 'recibir') pintarApp();
+      });
   }
 
   function enlazarCalidad() {
     const q = $('cqQ'), s = $('cqSolo');
     if (!q) return;
-    q.addEventListener('input', () => { rcFiltro.q = q.value; pagInicio('cal', 'invrc'); $('calCaja').innerHTML = rcCal ? tablaRc() : ''; });
+    q.addEventListener('input', () => { rcFiltro.cq = q.value; pagInicio('cal', 'invrc'); $('calCaja').innerHTML = rcCal ? tablaRc() : ''; });
     if (s) s.addEventListener('change', () => { rcFiltro.solo = s.checked; pagInicio('cal', 'invrc'); $('calCaja').innerHTML = rcCal ? tablaRc() : ''; });
   }
 
@@ -2988,12 +3022,12 @@
     const dif = {};
     rcCal.recepciones.forEach(r => gruposFactura(rcCal.items.filter(i => i.recepcionId === r.id))
       .forEach(x => (dif[r.id + '|' + x.codigo] = x)));
-    const palabras = sinTilde(rcFiltro.q.trim()).split(/\s+/).filter(Boolean);
+    const palabras = sinTilde(rcFiltro.cq.trim()).split(/\s+/).filter(Boolean);
     return rcCal.items.map(i => {
       const r = recs[i.recepcionId], g = dif[i.recepcionId + '|' + i.codigo];
       const est = estadoGrupo(g);
       return { i, r, g, est, novedad: !!i.novedad || (g.factura !== null && est.cls !== 'ok') };
-    }).filter(x => x.r && !x.i.pendiente &&  (!palabras.length || palabras.every(w =>
+    }).filter(x => x.r && cqDeSede(x.r) && !x.i.pendiente &&  (!palabras.length || palabras.every(w =>
       sinTilde(`${x.r.factura} ${x.r.proveedor} ${x.i.codigo} ${x.i.producto} ${x.i.lote}`).includes(w))))
       .sort((a, b) => b.r.fecha.localeCompare(a.r.fecha) || a.r.factura.localeCompare(b.r.factura));
   }
@@ -3003,10 +3037,10 @@
     const pg = paginar('cal', filas, () => { if ($('calCaja') && rcCal) $('calCaja').innerHTML = tablaRc(); });
     return `<span class="h3 mt12">Productos recibidos (${filas.length})</span>
       <div class="tabla-wrap"><table class="tabla">
-        <thead><tr><th>Factura</th><th>Proveedor</th><th>Fecha de ingreso</th><th>Código AFS</th><th>Nombre del producto</th>
+        <thead><tr><th>Sede</th><th>Factura</th><th>Proveedor</th><th>Fecha de ingreso</th><th>Código AFS</th><th>Nombre del producto</th>
           <th>Unidad de medida</th><th>Cantidad</th><th>Lote</th><th>Fecha de vencimiento</th><th>Novedad</th><th>Fotos</th><th>Link</th></tr></thead>
         <tbody>${pg.filas.map(({ i, r }) => `<tr>
-          <td>${esc(r.factura)}</td><td>${esc(r.proveedor)}</td><td>${esc(r.fecha)}</td><td class="mono-c">${esc(i.codigo)}</td>
+          <td class="nowrap">${esc(cqSedeNom(r.sedeId))}</td><td>${esc(r.factura)}</td><td>${esc(r.proveedor)}</td><td>${esc(r.fecha)}</td><td class="mono-c">${esc(i.codigo)}</td>
           <td class="txt">${esc(i.producto)}</td><td>${esc(i.unidad)}</td><td class="num">${nfmt(i.cantRecibida)}</td>
           <td>${puede('calidad') ? `<button class="cq-ed" onclick="editarLoteVence('${i.id}')" title="Corregir lote y vencimiento">${esc(i.lote || '—')}${ICONO_LAPIZ_CQ}</button>` : esc(i.lote)}</td>
           <td>${puede('calidad') ? `<button class="cq-ed" onclick="editarLoteVence('${i.id}')" title="Corregir lote y vencimiento">${esc(i.vencimiento || '—')}${ICONO_LAPIZ_CQ}</button>` : esc(i.vencimiento)}</td><td class="txt">${esc(i.novedad)}</td>
@@ -3014,17 +3048,19 @@
           <td>${i.link ? `<a href="${esc(i.link)}" target="_blank" rel="noopener" class="link-cal">Abrir</a>
             ${puede('cal_editar') ? `<button class="link" onclick="editarLink('${i.id}')">Cambiar</button>` : ''}`
             : puede('cal_editar') ? `<button class="btn btn-sec btn-mini" onclick="editarLink('${i.id}')">+ Link</button>` : '<span class="muted">—</span>'}</td>
-        </tr>`).join('') || '<tr><td colspan="12" class="muted">Sin resultados</td></tr>'}</tbody>
+        </tr>`).join('') || '<tr><td colspan="13" class="muted">Sin resultados</td></tr>'}</tbody>
       </table></div>${pg.barra}`;
   }
 
-  const tablaRc = () => (rcTab === 'inventario' ? inventarioRcHtml() : calidadHtml());
+  const tablaRc = () => (rcCal && rcCal.error ? `<div class="card col gap8 mt12"><p class="error">${esc(rcCal.error)}</p>
+      <button class="btn btn-sec" onclick="rcCal=null; pintarApp()">Intentar otra vez</button></div>`
+    : rcTab === 'inventario' ? inventarioRcHtml() : calidadHtml());
 
   // INVENTARIO: una fila por producto de cada factura: lo pedido, lo que llegó, la diferencia y quién lo recibió
   function filasInvRecibo() {
-    const palabras = sinTilde(rcFiltro.q.trim()).split(/\s+/).filter(Boolean);
+    const palabras = sinTilde(rcFiltro.cq.trim()).split(/\s+/).filter(Boolean);
     const filas = [];
-    rcCal.recepciones.forEach(r => gruposFactura(rcCal.items.filter(i => i.recepcionId === r.id)).forEach(g => {
+    rcCal.recepciones.filter(cqDeSede).forEach(r => gruposFactura(rcCal.items.filter(i => i.recepcionId === r.id)).forEach(g => {
       const est = estadoGrupo(g);
       const ls = g.lineas;
       const uniq = f => [...new Set(ls.map(f).filter(Boolean))];
@@ -3052,25 +3088,25 @@
         <div><span class="muted small">Con diferencia</span><b class="${conDif ? 'txt-rojo' : ''}">${conDif}</b></div>
       </div>
       <div class="tabla-wrap mt12"><table class="tabla">
-        <thead><tr><th>Factura</th><th>Proveedor</th><th>Fecha de ingreso</th><th>Código AFS</th><th>Nombre del producto</th>
+        <thead><tr><th>Sede</th><th>Factura</th><th>Proveedor</th><th>Fecha de ingreso</th><th>Código AFS</th><th>Nombre del producto</th>
           <th>Unidad de medida</th><th>Pedido</th><th>Llegó</th><th>Diferencia</th><th>Estado</th><th>Tipo</th><th>Lote</th>
           <th>Fecha de vencimiento</th><th>Novedad</th><th>Recibió</th><th>Partes</th><th>Rótulos</th><th>Fotos</th><th>Link</th></tr></thead>
         <tbody>${pg.filas.map(x => `<tr class="${x.est.cls === 'venc' ? 'fila-mala' : ''}">
-          <td>${esc(x.r.factura)}</td><td>${esc(x.r.proveedor)}</td><td>${esc(x.r.fecha)}</td><td class="mono-c">${esc(x.g.codigo)}</td>
+          <td class="nowrap">${esc(cqSedeNom(x.r.sedeId))}</td><td>${esc(x.r.factura)}</td><td>${esc(x.r.proveedor)}</td><td>${esc(x.r.fecha)}</td><td class="mono-c">${esc(x.g.codigo)}</td>
           <td class="txt">${esc(x.g.producto)}</td><td>${esc(x.g.unidad)}</td><td class="num">${nfmt(x.g.factura)}</td><td class="num">${nfmt(x.g.llego)}</td>
           <td class="num ${x.dif < 0 ? 'txt-rojo' : x.dif > 0 ? 'txt-naranja' : ''}">${x.dif === null ? '—' : (x.dif > 0 ? '+' : '') + nfmt(x.dif)}</td>
           <td><span class="tag ${x.est.cls}">${x.est.txt}</span></td><td>${x.tipo}</td><td>${esc(x.lotes)}</td><td>${esc(x.vencs)}</td>
           <td class="txt">${esc(x.novedad)}</td><td>${esc(x.recibio)}</td><td class="num">${x.partes}</td>
           <td class="txt">${esc(x.rotulos.join(', '))}</td><td class="num">${x.fotos}</td>
           <td>${x.links.map(l => `<a href="${esc(l)}" target="_blank" rel="noopener" class="link-cal">Abrir</a>`).join(' ')}</td>
-        </tr>`).join('') || '<tr><td colspan="19" class="muted">Sin resultados</td></tr>'}</tbody>
+        </tr>`).join('') || '<tr><td colspan="20" class="muted">Sin resultados</td></tr>'}</tbody>
       </table></div>${pg.barra}`;
   }
 
   function descargarInvRecibo() {
     if (!rcCal) return;
     const filas = filasInvRecibo().map(x => ({
-      Factura: x.r.factura, Proveedor: x.r.proveedor, 'Fecha de ingreso': x.r.fecha, 'Código AFS': x.g.codigo,
+      Sede: cqSedeNom(x.r.sedeId), Factura: x.r.factura, Proveedor: x.r.proveedor, 'Fecha de ingreso': x.r.fecha, 'Código AFS': x.g.codigo,
       'Nombre del producto': x.g.producto, 'Unidad de medida': x.g.unidad, Pedido: x.g.factura, Llegó: x.g.llego,
       Diferencia: x.dif, Estado: x.est.txt, Tipo: x.tipo, Lote: x.lotes, 'Fecha de vencimiento': x.vencs, Novedad: x.novedad,
       Recibió: x.recibio, Partes: x.partes, Rótulos: x.rotulos.join(', '), Fotos: x.fotos, Link: x.links.join(' ')
@@ -3167,7 +3203,7 @@
     if (!rcCal) return;
     // Mismas columnas de la tabla, nada más
     const detalle = filasCalidad().map(({ i, r }) => ({
-      Factura: r.factura, Proveedor: r.proveedor, 'Fecha de ingreso': r.fecha, 'Código AFS': i.codigo,
+      Sede: cqSedeNom(r.sedeId), Factura: r.factura, Proveedor: r.proveedor, 'Fecha de ingreso': r.fecha, 'Código AFS': i.codigo,
       'Nombre del producto': i.producto, 'Unidad de medida': i.unidad, Cantidad: i.cantRecibida, Lote: i.lote,
       'Fecha de vencimiento': i.vencimiento, Novedad: i.novedad, Fotos: i.fotos || 0, Link: i.link
     }));
@@ -4695,7 +4731,7 @@
     codCache = null; cd = null;                                               // Códigos de ubicación
     cpContadores = null; anMemo = null;                                       // Contar y avance
     prodAlm = null; ptMemo = null;                                            // Productos totales
-    rcLista = null;                                                           // Recibidor (lista de facturas)
+    rcLista = null; rcFiltro.sede = null;                                     // Recibidor (lista de facturas; Calidad vuelve a la sede nueva)
     zonaVer = null;
     calor = null;                                                             // Mapa de calor
   }
@@ -13746,7 +13782,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       if (rcTab === 'recibir') {
         if (rcLista) tareas.push(llamar('bdRecepciones', rcParams()).then(l => { rcLista = l; }).catch(() => {}));
         if (rcAct && rcAct.id) tareas.push(llamar('bdRecepcion', rcAct.id).then(r => { if (rcAct && rcAct.id === r.id) rcAct = r; }).catch(() => {}));
-      } else if (rcCal) tareas.push(llamar('bdCalidad', { desde: rcFiltro.desde, hasta: rcFiltro.hasta }).then(d => { rcCal = d; }).catch(() => {}));
+      } else if (rcCal) tareas.push(llamar('bdCalidad', calParams()).then(d => { rcCal = d; }).catch(() => {}));
     }
     if (vista === 'productos' && ctxCic() && cicLista && hay('ciclicos', 'inv_conteos', 'inv_validaciones', 'inventario', 'conteo_asignaciones')) {
       tareas.push(llamar('bdCiclicos', ses.sedeId).then(l => { cicLista = l; if (cicSel && !l.some(c => c.id === cicSel)) { cicSel = null; cicData = null; } }).catch(() => {}));
@@ -18176,14 +18212,17 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (d.length > 4) t += d.slice(4);
     if (t !== v) inp.value = t;
   }
-  // Fecha escrita rápido: 150527 → 2027-05-15 (también 15/05/2027 o 15-05-27)
+  // Fecha escrita rápido: 150527 → 2027-05-15 (también 15/05/2027 o 15-05-27).
+  // Solo mes y año (0527, 05/27 o 05/2027): el último día de ese mes
   function rxVence(inp) {
     const v = String(inp.value || '').replace(/\D/g, '');
     let d, m, y;
     if (v.length === 6) { d = v.slice(0, 2); m = v.slice(2, 4); y = '20' + v.slice(4); }
     else if (v.length === 8) { d = v.slice(0, 2); m = v.slice(2, 4); y = v.slice(4); }
-    const iso = y ? `${y}-${m}-${d}` : '';
-    if (!iso || isNaN(new Date(iso + 'T12:00:00').getTime()) || +m < 1 || +m > 12 || +d < 1 || +d > 31) { rx.venc = ''; inp.value = ''; guardarRx(); return v ? rxMal('Fecha de vencimiento no válida. Escríbela así: 150527 (15/05/2027).') : null; }
+    let iso = y ? `${y}-${m}-${d}` : '';
+    const mala = !iso || isNaN(new Date(iso + 'T12:00:00').getTime()) || +m < 1 || +m > 12 || +d < 1 || +d > 31 || +d > new Date(+y, +m, 0).getDate();
+    if (mala) iso = mesAnioAIso(v);
+    if (!iso) { rx.venc = ''; inp.value = ''; guardarRx(); return v ? rxMal('Fecha de vencimiento no válida. Escríbela así: 150527 (15/05/2027), o solo mes y año: 0527 (05/2027).') : null; }
     rx.venc = iso; inp.value = rxFechaTxt(iso); guardarRx();
   }
 
@@ -18715,6 +18754,16 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     // 15 MAY 2027 · 03 OCT 26 · 15MAY27 (sin el día no se llena: es mejor escribirla que llenarla mal)
     const r3 = /(?:(\d{1,2})\s?[\/.\-]?\s?)?(ENE|JAN|FEB|MAR|ABR|APR|MAY|JUN|JUL|AGO|AUG|SEP|SET|OCT|NOV|DIC|DEC)[A-Z]*\.?\s?[\/.\-]?\s?(\d{4}|\d{2})(?![\d])/g;
     while ((m = r3.exec(t))) { if (m[1]) poner(m[1], MESES_OCR[m[2]], m[3], m.index); }
+    // Solo mes y año (vale hasta el último día del mes). Para no confundirlo con una fecha mal leída, solo cuenta
+    // si va justo después de la palabra de vencimiento (VENCE MAY 2027, EXP 05/27) o si el año trae 4 números (05/2027)
+    const CLAVE = '(?:VEN\\w*|VTO|EXP\\w*|F\\.?\\s?V\\.?|CAD\\w*|BB|BEST BEFORE|CONSUMIR\\w*(?: ANTES DE)?(?: FIN DE)?)';
+    const finMes = (mm, yy) => { let a = +yy; if (a < 100) a += 2000; return new Date(a, +mm, 0).getDate(); };
+    const r5 = new RegExp(CLAVE + '\\s*[:.\\-]?\\s*(ENE|JAN|FEB|MAR|ABR|APR|MAY|JUN|JUL|AGO|AUG|SEP|SET|OCT|NOV|DIC|DEC)[A-Z]*\\.?\\s?[\\/.\\-]?\\s?(\\d{4}|\\d{2})(?!\\d)', 'g');
+    while ((m = r5.exec(t))) { const mm = MESES_OCR[m[1]]; poner(finMes(mm, m[2]), mm, m[2], m.index); }
+    const r6 = new RegExp(CLAVE + '\\s*[:.\\-]?\\s*(\\d{1,2})\\s?[\\/.\\-]\\s?(\\d{4}|\\d{2})(?!\\d)(?!\\s?[\\/.\\-]\\s?\\d)', 'g');
+    while ((m = r6.exec(t))) poner(finMes(m[1], m[2]), m[1], m[2], m.index);
+    const r7 = /(?<![\d\/.\-])(\d{1,2})[\/.\-](20\d{2})(?![\d\/.\-])/g;
+    while ((m = r7.exec(t))) poner(finMes(m[1], m[2]), m[1], m[2], m.index);
     // 150527 o 15052027 justo después de VENCE / VTO / EXP / FV
     const r4 = /(?:VEN\w*|VTO|V\.?T\.?O|EXP\w*|F\.?\s?V\.?|CAD\w*)\s*[:.\-]?\s*(\d{2})(\d{2})(\d{4}|\d{2})(?![\d])/g;
     while ((m = r4.exec(t))) poner(m[1], m[2], m[3], m.index);
@@ -18730,7 +18779,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     // Lote: lo que sigue a LOTE / LOT / L: / BATCH. Si el número viene partido en grupos (L 2163248 5276 M3),
     // se juntan los grupos de solo números del mismo renglón; lo que trae letras al final (M3, la máquina) no va.
     let lote = '';
-    const rl = /(?:^|[^A-Z])(?:LOTE|LOT|BATCH|LT|L)[ \t]*(?:N[O°º]\.?[ \t]*)?[:.#\-]?[ \t]*([A-Z0-9][A-Z0-9\-\/]{1,19}(?:[ \t]+\d{2,12}(?![\d:A-Z]))*)/g;
+    const rl = /(?:^|[^A-Z])(?:LOTE|LOT|BATCH|LT|L)[ \t]*(?:N[O°º]\.?[ \t]*)?[:.#\-]?[ \t]*([A-Z0-9][A-Z0-9\-\/]{1,19}(?:[ \t]+\d{2,12}(?![\d:A-Z\/.\-]))*)/g;
     while ((m = rl.exec(t))) {
       const c = m[1].replace(/[ \t]+/g, '').replace(/[\/\-]+$/, '');
       if (c.length < 2 || !/\d/.test(c)) continue;                          // un lote lleva al menos un número
