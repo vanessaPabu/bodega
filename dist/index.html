@@ -987,6 +987,10 @@
   .linea .dos .btn { width: 100%; }
   .acciones3.dos-acc { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .link-cal { font-weight: 600; margin-right: 8px; }
+  .cq-ed { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 0; cursor: pointer; text-align: left; }
+  .cq-ed svg { color: var(--oro-tx); flex: none; }
+  .cq-pasos { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+  .cq-rots { margin: 0; padding-left: 18px; font-size: 14px; display: flex; flex-direction: column; gap: 2px; }
   .btn-cerrar-fac { width: 100%; min-height: 60px; font-size: 18px; font-weight: 700; margin-top: 4px; }
 
   /* Antes había un espacio abajo para el sello de Netlify. En GitHub Pages no hay sello: sin espacio extra */
@@ -1874,6 +1878,70 @@
     .rx-bots #rxFin { width: 100%; }
     .rx-actual { padding: 12px; gap: 10px; }
   }
+  /* ---------- Plano en celular y radiofrecuencia (vista B): cada fila es un gráfico de racks. Claro u oscuro según el tema ---------- */
+  .gf { --gf-bg: var(--card); --gf-grid: #F5F5F3; --gf-bd: var(--borde); --gf-fila: #FAFAF9; --gf-col: #FFFFFF; --gf-colbd: var(--borde2);
+    --gf-vacio: #E6E6E3; --gf-mut: var(--muted); --gf-eje: #8C8C87; --gf-seg: var(--seg); --gf-on-bg: var(--pri); --gf-on-tx: var(--pri-tx); --gf-sel: var(--oro);
+    background: var(--gf-bg); background-image: linear-gradient(var(--gf-grid) 1px, transparent 1px), linear-gradient(90deg, var(--gf-grid) 1px, transparent 1px); background-size: 22px 22px;
+    border: 1px solid var(--gf-bd); border-radius: 18px; padding: 12px; display: flex; flex-direction: column; gap: 10px; color: var(--txt); box-shadow: var(--sombra); }
+  :root[data-tema="oscuro"] .gf { --gf-bg: #14171C; --gf-grid: #1C2026; --gf-bd: #262B33; --gf-fila: #1A1E24; --gf-col: #12151A; --gf-colbd: #2E343D;
+    --gf-vacio: #2A2F37; --gf-mut: #9A958C; --gf-eje: #6E6A63; --gf-seg: #0E1013; --gf-on-bg: #D3A15F; --gf-on-tx: #141210; --gf-sel: #D3A15F; color: #E8E6E1; }
+  .gf-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .gf-tit { font-size: 15px; font-weight: 800; }
+  .gf-sub { font-size: 11px; color: var(--gf-mut); }
+  .gf-zonas { display: flex; gap: 4px; background: var(--gf-seg); border: 1px solid var(--gf-bd); border-radius: 12px; padding: 3px; overflow-x: auto; }
+  .gf-zonas button { flex: 1 0 auto; min-height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--gf-mut); font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .gf-zonas button small { font-size: 10px; opacity: .8; }
+  .gf-zonas button.on { background: var(--gf-on-bg); color: var(--gf-on-tx); }
+  .gf-ley .leyenda { color: var(--gf-mut); font-size: 11px; gap: 4px 10px; }
+  .gf-ley .muted { color: var(--gf-mut); }
+  .gf-zona { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
+  .gf-zona i { width: 8px; height: 8px; border-radius: 2px; }
+  .gf-zona span { margin-left: auto; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--gf-mut); }
+  .gf-fila { background: var(--gf-fila); border: 1px solid var(--gf-bd); border-radius: 12px; padding: 8px 8px 6px; display: flex; flex-direction: column; gap: 6px; }
+  .gf-fila-c { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+  .gf-fila-c span { font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 11px; color: var(--gf-mut); }
+  .gf-graf { display: flex; align-items: flex-start; gap: 4px; }
+  .gf-eje { flex: none; width: 20px; display: flex; flex-direction: column; justify-content: space-around; padding: 3px 0; box-sizing: border-box;
+    font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 9px; color: var(--gf-eje); text-align: right; }
+  .gf-scroll { flex: 1; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .gf-barras { display: flex; align-items: flex-start; gap: 5px; padding-bottom: 2px; }
+  .gf-col { flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .gf-barra { width: 30px; display: flex; }
+  .gf .pc { flex: 1; width: 30px; height: 100%; border-radius: 6px; border: 1px solid var(--gf-colbd); background: var(--gf-col); padding: 0; }
+  .gf .pc-in { top: 3px; left: 3px; right: 3px; bottom: 3px; gap: 2px; }
+  .gf .pc .franja { gap: 2px; }
+  .gf .pc .franja i { border-radius: 2px; }
+  .gf .pc.sin { border-style: dashed; }
+  .gf .pc-omit { width: 30px; height: 100%; border-radius: 6px; border: 1px dashed var(--gf-colbd); background: transparent; }
+  .gf .pc.sel { outline: 2px solid var(--gf-sel); box-shadow: 0 0 8px var(--gf-sel); }
+  .gf .pc.dim { opacity: .18; }
+  .gf .e-vacio { background: var(--gf-vacio); }
+  .gf .pc.calor { background: var(--gf-col); }
+  .gf .calor-f.frio { background: var(--gf-vacio); opacity: 1; }
+  .gf-n { font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 9px; color: var(--gf-eje); }
+  .gf-nada { color: var(--gf-mut); font-size: 13px; margin: 6px 0; }
+  @media (max-width: 999px) {
+    /* Producto y Lugar: pequeños y uno al lado del otro */
+    main .barra-dos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    main .acceso { padding: 7px; gap: 5px; border-radius: 12px; }
+    main .acceso-t { font-size: 10px; letter-spacing: .08em; }
+    main .acceso-b { gap: 5px; }
+    main .btn-acceso { min-height: 36px; height: 36px; font-size: 12px; font-weight: 700; padding: 0 6px; gap: 4px; border-radius: 10px; }
+    main .btn-acceso svg { width: 15px; height: 15px; flex: none; }
+    .barra-dos + .pl-cab { margin-top: 0; }
+    .pl-cab { display: none; }   /* el título va dentro del gráfico */
+    /* Buscador, rack, mapa de calor y cargar aéreo: compactos */
+    main .pl-acc.pl-acc-abajo { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; margin-top: 8px; }
+    main .pl-acc .pl-busca { width: auto; height: 38px; padding: 0 12px; gap: 6px; box-shadow: none; }
+    main .pl-acc .pl-busca:first-of-type { grid-column: 1 / -1; }
+    main .pl-acc .pl-busca svg { width: 15px; height: 15px; }
+    main .pl-acc .pl-busca input { font-size: 13px; }
+    main .pl-acc .pl-sw { height: 38px; padding: 0 10px; font-size: 12px; gap: 6px; box-shadow: none; }
+    main .pl-acc .pl-sw .sw3d-i { width: 32px; height: 18px; }
+    main .pl-acc .pl-sw .sw3d-i::after { top: 2px; left: 2px; width: 14px; height: 14px; }
+    main .pl-acc .pl-sw input:checked + .sw3d-i::after { transform: translateX(14px); }
+    main .pl-acc > .btn { height: 38px; min-height: 38px; font-size: 12px; padding: 0 12px; border-radius: 999px; }
+  }
   /* Celular: va al final para que gane sobre lo de arriba */
   @media (max-width: 640px) {
     .pl-tit { font-size: 24px; }
@@ -1894,7 +1962,7 @@
     .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-Hc3gEeg2.js"></script>
+  <script type="module" crossorigin src="./assets/index-CbOoFndY.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>

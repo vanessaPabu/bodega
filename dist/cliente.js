@@ -1946,9 +1946,11 @@
   }
 
   let rcPide = 0;
+  // Lo que se le pide al servidor para la lista de facturas (también lo usa «en vivo»)
+  const rcParams = () => { const q = rcFiltro.q.trim(), ver = rcVer(); return { estado: ver, factura: q, limite: ver === 'ABIERTA' ? 1000 : q ? 300 : 150 }; };
   function cargarRecepciones() {
-    const n = ++rcPide, q = rcFiltro.q.trim(), ver = rcVer();
-    llamar('bdRecepciones', { estado: ver, factura: q, limite: ver === 'ABIERTA' ? 1000 : q ? 300 : 150 }).then(l => {
+    const n = ++rcPide;
+    llamar('bdRecepciones', rcParams()).then(l => {
       if (n !== rcPide) return;
       const primera = rcLista === null; rcLista = l;
       if (vista !== 'recibidor' || rcAct) return;
@@ -3005,8 +3007,9 @@
           <th>Unidad de medida</th><th>Cantidad</th><th>Lote</th><th>Fecha de vencimiento</th><th>Novedad</th><th>Fotos</th><th>Link</th></tr></thead>
         <tbody>${pg.filas.map(({ i, r }) => `<tr>
           <td>${esc(r.factura)}</td><td>${esc(r.proveedor)}</td><td>${esc(r.fecha)}</td><td class="mono-c">${esc(i.codigo)}</td>
-          <td class="txt">${esc(i.producto)}</td><td>${esc(i.unidad)}</td><td class="num">${nfmt(i.cantRecibida)}</td><td>${esc(i.lote)}</td>
-          <td>${esc(i.vencimiento)}</td><td class="txt">${esc(i.novedad)}</td>
+          <td class="txt">${esc(i.producto)}</td><td>${esc(i.unidad)}</td><td class="num">${nfmt(i.cantRecibida)}</td>
+          <td>${puede('calidad') ? `<button class="cq-ed" onclick="editarLoteVence('${i.id}')" title="Corregir lote y vencimiento">${esc(i.lote || '—')}${ICONO_LAPIZ_CQ}</button>` : esc(i.lote)}</td>
+          <td>${puede('calidad') ? `<button class="cq-ed" onclick="editarLoteVence('${i.id}')" title="Corregir lote y vencimiento">${esc(i.vencimiento || '—')}${ICONO_LAPIZ_CQ}</button>` : esc(i.vencimiento)}</td><td class="txt">${esc(i.novedad)}</td>
           <td>${puede('cal_editar') || i.fotos ? `<button class="btn ${i.fotos ? 'btn-sec' : 'btn-pri'} btn-mini" onclick="abrirEvidencias('${r.id}', '${i.id}')">${i.fotos ? `Fotos (${i.fotos})` : '+ Foto'}</button>` : '<span class="muted">—</span>'}</td>
           <td>${i.link ? `<a href="${esc(i.link)}" target="_blank" rel="noopener" class="link-cal">Abrir</a>
             ${puede('cal_editar') ? `<button class="link" onclick="editarLink('${i.id}')">Cambiar</button>` : ''}`
@@ -3073,6 +3076,66 @@
       Recibió: x.recibio, Partes: x.partes, Rótulos: x.rotulos.join(', '), Fotos: x.fotos, Link: x.links.join(' ')
     }));
     descargarExcel(`Inventario recibido ${rcFiltro.desde} a ${rcFiltro.hasta}.xlsx`, { Inventario: filas }, 'inv_excel');
+  }
+
+  /* ----- Calidad corrige el lote y el vencimiento de lo recibido. Si cambia el vencimiento, sus rótulos también
+     (menos los de estibas con varios lotes, que llevan su propia fecha) y quedan para volver a imprimir. ----- */
+  const ICONO_LAPIZ_CQ = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>';
+  function editarLoteVence(itemId) {
+    const it = rcCal && rcCal.items.find(x => x.id === itemId); if (!it) return;
+    abrirModal(`<div class="fila-sb"><span class="h2">Lote y vencimiento</span>${btnCerrar()}</div>
+      <span class="muted small mt8">${esc(it.codigo)} · ${esc(it.producto)} · ${nfmt(it.cantRecibida)} ${esc(it.unidad || '')}</span>
+      <div class="dos mt12">
+        <div><label class="lbl" for="cqLote">Lote</label><input id="cqLote" class="campo" autocomplete="off" spellcheck="false" value="${esc(it.lote === 'VER FOTO' ? '' : it.lote)}" placeholder="${it.lote === 'VER FOTO' ? 'Míralo en la foto' : 'Lote'}"></div>
+        <div><label class="lbl" for="cqVen">Vencimiento</label><input id="cqVen" class="campo" type="date" value="${esc(it.vencimiento || '')}"
+          oninput="const a=$('cqAviso'); if (a) a.hidden = this.value === '${esc(it.vencimiento || '')}'"></div>
+      </div>
+      ${it.fotos ? `<button class="link mt8" onclick="abrirEvidencias('${it.recepcionId}', '${it.id}')">Ver la foto (${it.fotos})</button>` : ''}
+      ${(it.etiquetas || []).length ? `<div id="cqAviso" class="alerta-fefo mt12" hidden><b>Cambia el vencimiento:</b> al guardar es obligatorio imprimir el rótulo nuevo, pegarlo en su estiba y avisarle al líder de turno para que lo cambie.</div>` : ''}
+      <p id="fErr" class="error" hidden></p>
+      <div class="dos mt16"><button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button>
+        <button id="cqOk" class="btn btn-pri btn-xl" onclick="guardarLoteVence('${itemId}')">Guardar</button></div>`);
+  }
+  async function guardarLoteVence(itemId) {
+    const it = rcCal && rcCal.items.find(x => x.id === itemId); if (!it) return;
+    const lote = $('cqLote').value.trim(), venc = $('cqVen').value;
+    if (!lote) return errForm('Escribe el lote.');
+    if (!venc) return errForm('Escribe la fecha de vencimiento.');
+    if (lote === it.lote && venc === it.vencimiento) return cerrarModal();
+    const b = $('cqOk'); b.disabled = true; b.textContent = 'Guardando…';
+    try {
+      const corregidos = [];
+      if (venc !== (it.vencimiento || '')) {
+        const r = (rcCal.recepciones || []).find(x => x.id === it.recepcionId) || {};
+        const solas = (it.etiquetas || []).filter(id => !(it.partes || []).some(pt => pt.etiqueta === id && pt.mixta));
+        for (const et of solas) corregidos.push(await llamar('bdEditarEtiqueta', { etiquetaId: et, vencimiento: venc,
+          motivo: `Calidad corrigió el vencimiento (${r.factura || 'recibo'}): ${it.vencimiento || '—'} → ${venc}`, usuario: ses.nombre }));
+      }
+      const x = await llamar('bdCalidadLoteVence', { itemId, lote, vencimiento: venc, usuario: ses.nombre });
+      it.lote = x.lote; it.vencimiento = x.vencimiento;
+      (it.partes || []).forEach(pt => { pt.lote = x.lote; pt.venc = x.vencimiento; });
+      if ($('calCaja')) $('calCaja').innerHTML = tablaRc();
+      if (corregidos.length) cqRotulosNuevos(corregidos, it);
+      else { cerrarModal(); toast('Corregido', 'ok'); }
+    } catch (e) { errForm(e.message); b.disabled = false; b.textContent = 'Guardar'; }
+  }
+
+  // Cambió el vencimiento: el rótulo nuevo se imprime sí o sí, se pega en su estiba y se le avisa al líder de turno
+  function cqRotulosNuevos(lista, it) {
+    window.rcCorregidos = lista;
+    const n = lista.length, uno = n === 1;
+    const donde = e => { let u = ''; try { u = e.ubicacion ? cu(e.ubicacion) : ''; } catch (x) { u = e.ubicacion || ''; } return u; };
+    abrirModal(`<span class="h2">Imprime ${uno ? 'el rótulo nuevo' : `los ${n} rótulos nuevos`}</span>
+      <div class="alerta-fefo mt12"><b>Obligatorio:</b> cambió el vencimiento de ${esc(it.codigo)} · ${esc(it.producto)} a <b>${fFecha(it.vencimiento)}</b>.
+        <ol class="cq-pasos"><li>Imprime ${uno ? 'el rótulo' : 'los rótulos'}.</li><li>Pég${uno ? 'alo' : 'alos'} en ${uno ? 'su estiba' : 'sus estibas'}, encima del rótulo viejo.</li><li>Avísale al líder de turno para que lo cambie.</li></ol></div>
+      <ul class="cq-rots mt8">${lista.map(e => `<li><b>${esc(e.id)}</b>${donde(e) ? ` · en ${esc(donde(e))}` : ' · todavía sin ubicar'}</li>`).join('')}</ul>
+      <button class="btn btn-pri btn-xl mt16" onclick="imprimirRotulo(rcCorregidos, 1, leerLS('rtTam') || 'carta'); cqYaImpreso()">Imprimir ${uno ? 'rótulo' : `${n} rótulos`}</button>`);
+  }
+  function cqYaImpreso() {
+    abrirModal(`<span class="h2">Falta pegarlo y avisar</span>
+      <div class="alerta-fefo mt12">Pega ${(window.rcCorregidos || []).length === 1 ? 'el rótulo nuevo en su estiba' : 'los rótulos nuevos en sus estibas'} y avísale al líder de turno para que lo cambie.</div>
+      <div class="dos mt16"><button class="btn btn-sec btn-xl" onclick="imprimirRotulo(rcCorregidos, 1, leerLS('rtTam') || 'carta')">Imprimir otra vez</button>
+        <button class="btn btn-pri btn-xl" onclick="cerrarModal(); toast('Corregido', 'ok')">Listo, ya avisé</button></div>`);
   }
 
   // Link que agrega Calidad (por ejemplo un formato o un reporte en otra página)
@@ -4143,6 +4206,15 @@
         <span class="muted">${puede('config') ? 'Dibújalo en Configuración → Editor del plano: zonas, filas y paredes.' : 'Pídele a quien maneja el plano que lo dibuje.'}</span>
         ${puede('config') ? `<button class="btn btn-pri" onclick="cfgTab='editor'; irVista('config')">Dibujar el plano</button>` : ''}</div>`;
     }
+    // Celular y radiofrecuencia: el plano se ve como gráfico de racks (vista B). En el computador, el plano de siempre.
+    if (usaGrafico()) {
+      return h + `<section class="gf">
+        <div class="gf-cab"><span class="gf-tit">Ocupación por rack</span><span class="gf-sub">Toca un rack para verlo de frente</span></div>
+        ${gfZonasHtml()}
+        <div class="gf-ley">${calorOn() ? leyendaCalor() : leyenda()}</div>
+        <div id="mapaCont">${contenidoMapa()}</div></section>
+        ${calorOn() ? `<div class="mt12">${panelCalor()}</div>` : ''}`;
+    }
     // El buscador, los switches y «Cargar aéreo» van arriba, en la cabecera del plano (cabeceraPlano)
     h += `<section class="card pl-mapa">
       <div class="fila-sb wrap-f gap8 inicio">${zonasBarHtml() || '<span></span>'}
@@ -4205,6 +4277,7 @@
   const enPlano = z => z.x !== null && z.y !== null && z.ancho && z.alto;
 
   function contenidoMapa() {
+    if (usaGrafico()) return graficoHtml();
     if (usa3d() && sede.zonas.some(enPlano)) return plano3dHtml();
     const dentro = sede.zonas.filter(enPlano);
     const fuera = sede.zonas.filter(z => !enPlano(z));
@@ -4216,6 +4289,58 @@
         <div class="zonas">${fuera.map(zonaHtml).join('')}</div>`;
     }
     return h;
+  }
+
+  /* ----- Vista B (celular): cada fila del plano es un gráfico; cada barra es un rack con sus niveles de arriba a abajo.
+     Cada barra es la misma posición del plano (mismos colores, búsqueda, mapa de calor y al tocarla se ve de frente). ----- */
+  const usaGrafico = () => !esAncho() && !colocando;   // colocando: se está escogiendo un punto del plano dibujado
+  const gfZonasCon = () => sede.zonas.filter(z => sede.racks.some(r => r.zonaId === z.id));
+  function gfZona() {
+    zonaVista();   // lee la zona recordada en este equipo
+    return gfZonasCon().find(z => z.id === zonaVer) || null;
+  }
+  function gfZonasHtml() {
+    const zs = gfZonasCon();
+    if (zs.length < 2 || colocando) return '';
+    const z = gfZona(), oc = {}; zonasOcup().forEach(x => { oc[x.z.id] = x; });
+    const b = (id, t, on) => `<button class="${on ? 'on' : ''}" aria-pressed="${on}" onclick="verZona('${esc(id)}')">${t}</button>`;
+    return `<div class="gf-zonas" role="group" aria-label="Zona">${b('', 'Todo', !z)}${zs.map(x => b(x.id, `${esc(x.nombre)} <small>${(oc[x.id] || {}).pct || 0}%</small>`, !!(z && z.id === x.id))).join('')}</div>`;
+  }
+  function graficoHtml() {
+    const zv = colocando ? null : gfZona();
+    const zs = zv ? [zv] : gfZonasCon();
+    const set = racksBuscados();   // buscando un rack: solo las filas que coinciden
+    let h = '';
+    zs.forEach(z => {
+      const filas = sede.racks.filter(r => r.zonaId === z.id && (!set || set.has(r.id)));
+      if (!filas.length) return;
+      if (!zv) h += `<div class="gf-zona"><i style="background:${esc(z.color || '#999')}"></i>${esc(z.nombre)}<span>${ocupacionZona(z)}</span></div>`;
+      h += filas.map(gfFilaHtml).join('');
+    });
+    return h || `<p class="gf-nada">${set ? 'Ningún rack con ese nombre o código.' : 'Esta zona no tiene racks todavía.'}</p>`;
+  }
+  const gfNivel = n => (n === 0 ? 'PK' : 'N' + n);
+  function gfFilaHtml(r) {
+    const esps = sede.espacios.filter(e => e.rackId === r.id);
+    const ocup = esps.filter(e => lineasDe(e.id).length).length;
+    const niveles = [...new Set(esps.map(e => e.nivel))].sort((a, b) => b - a);
+    const alto = n => Math.max(1, n) * 16 + 6;
+    // Debajo de cada barra, su RAK (del código ALMACÉN-RAK); si los códigos no lo distinguen, el número de la posición
+    const pos = [];
+    for (let p = 1; p <= (r.posiciones || 0); p++) {
+      const cod = r.omitidas.includes(p) ? '' : posCodigo(r.id, p);
+      pos.push({ p, rak: (/^[^-]+-([^-]+)$/.exec(cod) || [])[1] || '' });
+    }
+    const raks = pos.map(x => x.rak).filter(Boolean), unicos = new Set(raks).size === raks.length;
+    let cols = '';
+    pos.forEach(({ p, rak }) => {
+      const n = new Set(espaciosDe(r.id, p).map(e => e.nivel)).size;
+      cols += `<div class="gf-col"><div class="gf-barra" style="height:${alto(n || niveles.length)}px">${celdaHtml(r, p, 'pc')}</div><span class="gf-n">${esc(unicos && rak ? rak : String(p))}</span></div>`;
+    });
+    return `<div class="gf-fila">
+      <div class="gf-fila-c"><b>${esc(r.nombre)}</b><span>${ocup}/${esps.length}${esps.length ? ` · ${Math.round(ocup * 100 / esps.length)}%` : ''}</span></div>
+      <div class="gf-graf">${niveles.length ? `<div class="gf-eje" style="height:${alto(niveles.length)}px">${niveles.map(n => `<span>${gfNivel(n)}</span>`).join('')}</div>` : ''}
+        <div class="gf-scroll"><div class="gf-barras">${cols}</div></div></div></div>`;
   }
 
   function hexA(hex, a) {
@@ -13581,6 +13706,9 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     // Lo que quedó esperando (porque la persona estaba escribiendo) se pinta cuando termina
     document.addEventListener('focusout', () => setTimeout(() => { if (vivoPend) repintarVivo(); }, 300));
     setInterval(() => { if (vivoPend) repintarVivo(); }, 5000);
+    // Recibidor (lista de facturas), Calidad e Inventario de lo recibido: además se revisa cada 15 segundos,
+    // así una factura nueva sale aunque el aviso en vivo no llegue. Adentro de un recibo no (ahí se está escaneando).
+    setInterval(() => { if (!document.hidden && pantalla === 'app' && vista === 'recibidor' && (rcTab !== 'recibir' || !rcAct)) cambioVivo('recepciones'); }, 15000);
   }
 
   function cambioVivo(tabla) {
@@ -13590,7 +13718,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
 
   // ¿La persona está llenando algo? Entonces no se le borra lo que escribió
-  const ID_FILTROS = ['rcPendQ', 'ptEdQ', 'rcQ', 'scan', 'busca', 'buscaRack', 'prodQ', 'invQ', 'rtfQ', 'cqQ', 'usQ', 'piQ', 'pBus', 'cicQ', 'cnQ', 'cdEPas', 'cdEAlm', 'cdENiv', 'cpQ', 'cfQ', 'aeQ'];
+  const ID_FILTROS = ['lectorPda', 'rcBuscar', 'rcPendQ', 'ptEdQ', 'rcQ', 'scan', 'busca', 'buscaRack', 'prodQ', 'invQ', 'rtfQ', 'cqQ', 'usQ', 'piQ', 'pBus', 'cicQ', 'cnQ', 'cdEPas', 'cdEAlm', 'cdENiv', 'cpQ', 'cfQ', 'aeQ'];
   function ocupado() {
     if (!$('modal').hidden || colocando || flujo) return true;
     const a = document.activeElement;
@@ -13616,7 +13744,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     }
     if (vista === 'recibidor' && hay('recepciones', 'recepcion_items', 'evidencias', 'etiquetas')) {
       if (rcTab === 'recibir') {
-        if (rcLista) tareas.push(llamar('bdRecepciones', {}).then(l => { rcLista = l; }).catch(() => {}));
+        if (rcLista) tareas.push(llamar('bdRecepciones', rcParams()).then(l => { rcLista = l; }).catch(() => {}));
         if (rcAct && rcAct.id) tareas.push(llamar('bdRecepcion', rcAct.id).then(r => { if (rcAct && rcAct.id === r.id) rcAct = r; }).catch(() => {}));
       } else if (rcCal) tareas.push(llamar('bdCalidad', { desde: rcFiltro.desde, hasta: rcFiltro.hasta }).then(d => { rcCal = d; }).catch(() => {}));
     }
@@ -17339,8 +17467,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
             <textarea id="nrTxt" class="campo ls-txt mt8" rows="4" spellcheck="false" placeholder="1822	LOMO DE CERDO	20000	KG">${esc(nr.pegar || '')}</textarea>
             <button class="btn btn-sec mt8" onclick="nrPegar()">Leer lo pegado</button></details>`}
           <div class="dos">
-            <div><label class="lbl" for="nrNum">${nrSap(doc) ? `N.º de OC o traslado${nr.numero ? ` <span class="tag">${doc === 'TRASLADO' ? 'Traslado' : 'OC'}</span>` : ''}` : doc === 'LIBRE' ? 'Número (opcional)' : 'N.º de factura'}</label>
-              <input id="nrNum" class="campo" autocomplete="off" value="${esc(nr.numero)}" oninput="nr.numero=this.value" onchange="nrNumero(this.value)" ${doc === 'LIBRE' ? 'placeholder="Se pone solo"' : nrSap(doc) ? 'placeholder="45… o 46…"' : ''}></div>
+            <div><label class="lbl" for="nrNum">${nrSap(doc) ? `N.º de OC o traslado${nr.numero ? ` <span class="tag">${doc === 'TRASLADO' ? 'Traslado' : 'OC'}</span>` : ''}` : doc === 'LIBRE' ? 'Número' : 'N.º de factura'}</label>
+              <input id="nrNum" class="campo" autocomplete="off" value="${esc(nr.numero)}" oninput="nr.numero=this.value" onchange="nrNumero(this.value)" ${nrSap(doc) ? 'placeholder="45… o 46…"' : ''}></div>
             <div><label class="lbl" for="nrFecha">Fecha de ingreso</label><input id="nrFecha" type="date" class="campo" value="${esc(nr.fecha)}" onchange="nr.fecha=this.value"></div>
           </div>
           ${doc === 'TRASLADO' ? `<div><label class="lbl" for="nfProv">Viene de</label><input id="nfProv" class="campo" autocomplete="off" value="${esc(nr.proveedor)}" oninput="nr.proveedor=this.value"></div>`
@@ -17581,6 +17709,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       if (nrBloqueo()) return errForm('Ese documento ya está cargado en esta sede.');
       doc = nr.doc;
     }
+    if (doc === 'LIBRE' && !String(nr.numero || '').trim()) return errForm('Escribe el número.');
     if (doc !== 'TRASLADO' && !(doc === 'LIBRE' && !String(nr.proveedor).trim()) && !provRevisar('nfProv')) return errForm('Escoge un proveedor de la lista o créalo.');
     const b = $('nrOk'); b.disabled = true; b.textContent = 'Creando…';
     try {
@@ -18476,8 +18605,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
      con el producto y se ve en Calidad ----- */
   const OCR_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
   const rxOcr = { leyendo: false, worker: null, cargando: null };
-  // Fotos tomadas en este equipo mientras se recibe: { recId, codigo, lote, venc, archivo, id (ya subida) }
+  // Fotos tomadas en este equipo mientras se recibe: { recId, codigo, lote, venc, archivo }. Se suben al guardar el producto,
+  // una por línea (la última que sirve): así 100 fotos de prueba no llenan el espacio.
   let rxFotosLV = [];
+  const LOTE_FOTO = 'VER FOTO';   // la foto no dejó leer el lote: queda en la foto y Calidad lo puede corregir
   function rxOcrCargar() {
     if (rxOcr.worker) return Promise.resolve(rxOcr.worker);
     if (rxOcr.cargando) return rxOcr.cargando;
@@ -18511,8 +18642,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   async function rxFotoLote(inp) {
     const f = inp.files && inp.files[0]; inp.value = '';
     if (!f || !rx || !rx.codigo || rxOcr.leyendo) return;
-    const foto = { recId: rcAct.id, codigo: rx.codigo, lote: '', venc: '', archivo: null, id: null };
+    const foto = { recId: rcAct.id, codigo: rx.codigo, lote: '', venc: '', archivo: null };
     rxFotosLV.push(foto);
+    // De cada producto se guardan en el equipo solo las 5 últimas
+    const mias = rxFotosLV.filter(x => x.recId === foto.recId && x.codigo === foto.codigo);
+    if (mias.length > 5) rxFotosLV = rxFotosLV.filter(x => mias.slice(0, mias.length - 5).indexOf(x) < 0);
     rxOcr.leyendo = true; rxPintar(); rxMsg('Leyendo la foto…');
     let leido = { lote: '', venc: '' };
     try {
@@ -18524,36 +18658,37 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       registrarError('No se pudo leer la foto del lote y el vencimiento', String((err && err.message) || err), 'Recibidor');
     }
     rxOcr.leyendo = false;
-    if (!rx || rx.codigo !== foto.codigo) { rxPintar(); return rxFotoSubir(foto); }
+    if (!rx || rx.codigo !== foto.codigo) { rxPintar(); return; }
     if (leido.lote && rx.lote !== 'SIN LOTE') rx.lote = leido.lote;
+    else if (!rx.lote) rx.lote = LOTE_FOTO;   // no se leyó el lote: no se pide, queda en la foto
     if (leido.venc) rx.venc = leido.venc;
     foto.lote = rx.lote; foto.venc = rx.venc;
     guardarRx(); rxPintar();
-    if (leido.lote || leido.venc) rxMsg(`Leído de la foto: ${leido.lote ? `lote <b>${esc(leido.lote)}</b>` : ''}${leido.lote && leido.venc ? ' · ' : ''}${leido.venc ? `vence <b>${fFecha(leido.venc)}</b>` : ''}. Revisa que esté bien.`, 'bien');
-    else rxMal('No se alcanzó a leer el lote ni la fecha en la foto. Escríbelos.');
+    const loteTxt = leido.lote ? `lote <b>${esc(leido.lote)}</b>` : rx.lote === LOTE_FOTO ? 'el lote queda en la foto' : '';
+    if (leido.venc) rxMsg(`Leído de la foto: ${loteTxt ? loteTxt + ' · ' : ''}vence <b>${fFecha(leido.venc)}</b>. Revisa que esté bien.`, 'bien');
+    else rxMal(`${loteTxt ? 'De la foto: ' + loteTxt + '. ' : ''}No se alcanzó a leer la fecha de vencimiento: escríbela.`);
     if (rx.pend && rx.lote && rx.venc) rxSeguir(); else rxFocoProd();
-    rxFotoSubir(foto);
   }
-  // Sube la foto al recibo (todavía sin línea); cuando se guarda el producto pasa a su línea
-  async function rxFotoSubir(foto) {
-    if (foto.id || !foto.archivo) return;
-    try {
-      foto.id = await llamar('bdSubirFotoLote', { recepcionId: foto.recId, archivo: foto.archivo, nombre: 'lote-' + foto.codigo + '.jpg',
-        nota: `Lote y vencimiento · ${foto.codigo}`, usuario: ses.nombre });
-    } catch (e) { /* sin señal: se vuelve a intentar al guardar el producto */ }
-  }
-  // Producto guardado: sus fotos de lote quedan en la línea de ese lote (o en la primera del producto)
+  // Producto guardado: a cada línea recién guardada se le sube una foto (la última del mismo lote y vencimiento;
+  // si no, la última del mismo vencimiento; si el producto quedó en una sola línea, la última). Las demás no se guardan.
   async function rxFotosAsignar(R, rec) {
-    const mias = rxFotosLV.filter(f => f.recId === rec.id && f.codigo === R.codigo);
+    const mias = rxFotosLV.filter(f => f.recId === rec.id && f.codigo === R.codigo && f.archivo);
+    rxFotosLV = rxFotosLV.filter(f => !(f.recId === rec.id && f.codigo === R.codigo));
     if (!mias.length) return;
-    rxFotosLV = rxFotosLV.filter(f => mias.indexOf(f) < 0);
-    const lineas = rec.items.filter(i => !i.pendiente && i.codigo === R.codigo);
-    for (const f of mias) {
-      await rxFotoSubir(f);
-      if (!f.id || !lineas.length) continue;
-      const it = lineas.find(i => String(i.lote || '').toUpperCase() === String(f.lote || '').toUpperCase()) || lineas[0];
-      try { await llamar('bdAsignarEvidencias', { ids: [f.id], itemId: it.id }); it.fotos = (it.fotos || 0) + 1; rec.evidencias = (rec.evidencias || 0); } catch (e) { /* queda en las fotos del recibo */ }
+    const etqs = new Set(R.estibas.map(e => e.etq).filter(Boolean));
+    const lineas = rec.items.filter(i => !i.pendiente && i.codigo === R.codigo && (i.etiquetas || []).some(id => etqs.has(id)));
+    const U = x => String(x || '').trim().toUpperCase(), usadas = new Set();
+    for (const it of lineas) {
+      const l = mias.filter(f => !usadas.has(f)).reverse();
+      const f = l.find(x => U(x.lote) === U(it.lote) && x.venc === it.vencimiento) || l.find(x => x.venc === it.vencimiento) || (lineas.length === 1 ? l[0] : null);
+      if (!f) continue;
+      usadas.add(f);
+      try {
+        await llamar('bdSubirEvidencia', { recepcionId: rec.id, itemId: it.id, archivo: f.archivo, nombre: 'lote-' + R.codigo + '.jpg', nota: 'Lote y vencimiento', usuario: ses.nombre });
+        it.fotos = (it.fotos || 0) + 1; rec.evidencias = (rec.evidencias || 0) + 1;
+      } catch (e) { /* sin señal: la foto no se guarda; el recibo sigue igual */ }
     }
+    if (vista === 'recibidor' && rcAct === rec) rxPintar();
   }
 
   // Lote y vencimiento en el texto leído de una foto. La fecha de vencimiento es la que va después de VENCE / VTO / EXP / FV…;
