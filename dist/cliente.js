@@ -9225,10 +9225,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
         } else filas = new TextDecoder('utf-8').decode(r.result).split(/\r?\n/).map(l => l.split(/[;,\t]/).map(c => c.replace(/^"|"$/g, '').trim()));
         const t = v => sinTilde(String(v || '')).toUpperCase().trim();
-        const iCab = filas.findIndex(x => x.some(c => /COD/.test(t(c))) && x.some(c => /ALMACEN/.test(t(c))));
-        if (iCab < 0) return errForm('No encontré las columnas de código y ALMACEN en ese archivo.');
-        const cab = filas[iCab].map(t), col = re => cab.findIndex(c => re.test(c));
-        const cCod = [col(/COD.*(ATL|AFS)/), col(/^COD/), col(/COD/)].find(i => i >= 0), cAlm = col(/ALMACEN/), cPas = col(/PASILLO/);
+        const ft = filaTitulos(filas, [['código (COD o Material)', colCodProd], ['almacén (Almacén)', c => c.findIndex(x => /ALMACEN/.test(x))]], t);
+        if (ft.i < 0) return errForm(`Al archivo le falta la columna de ${faltanTxt(ft.faltan)}. Debe traer el código del producto y su almacén.`);
+        const iCab = ft.i, cab = ft.cab, col = re => cab.findIndex(c => re.test(c));
+        const cCod = colCodProd(cab), cAlm = col(/ALMACEN/), cPas = col(/PASILLO/);
         const cod = v => String(v ?? '').trim().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
         const ok = [], malos = new Set();
         filas.slice(iCab + 1).forEach(x => {
@@ -9249,6 +9249,25 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     };
     r.readAsArrayBuffer(f);
   }
+  // Columna del código del producto en un Excel (títulos ya en mayúscula y sin tilde): COD, Código, Código Atlantic/AFS o Material (SAP).
+  // No toma la del código Nutresa, la del proveedor, la de barras ni «Texto breve de material».
+  function colCodProd(cab) {
+    const f = re => cab.findIndex(c => re.test(c) && !/NUTRESA|PROVEEDOR|BARRA|EAN|TEXTO|DESCRIP|NOMBRE/.test(c));
+    return [f(/COD.*(ATL|AFS)/), f(/^COD(IGO)?$/), f(/^MATERIAL$/), f(/^COD/), f(/MATERIAL/), f(/COD/)].find(i => i >= 0) ?? -1;
+  }
+  // Fila de títulos de un Excel: la primera (de las 30 de arriba) que trae todas las columnas obligatorias.
+  // req: [[nombre que ve el usuario, cab => índice de la columna]]. Si ninguna las trae todas, dice cuáles faltan en la que más trae.
+  function filaTitulos(filas, req, t) {
+    let mejor = null;
+    for (let i = 0; i < Math.min(filas.length, 30); i++) {
+      const cab = (filas[i] || []).map(t);
+      const faltan = req.filter(([, fn]) => fn(cab) < 0).map(([n]) => n);
+      if (!faltan.length) return { i, cab, faltan };
+      if (!mejor || faltan.length < mejor.faltan.length) mejor = { i: -1, cab, faltan };
+    }
+    return mejor || { i: -1, cab: [], faltan: req.map(([n]) => n) };
+  }
+  const faltanTxt = l => l.length === 1 ? l[0] : l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1];
   /* ----- Cargar el Excel maestro de productos (COD, Texto breve, Unidad medida base, Equiv Kg, Categoría, EAN 13, EAN 13, EAN 14, UND / CJ…) ----- */
   let maeTmp = null, maeModo = 'actualizar';
   // «Cargar productos»: escoger qué se va a hacer (cada opción es un permiso)
@@ -9267,7 +9286,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     maeModo = modo === 'reemplazar' ? 'reemplazar' : 'actualizar';
     if (sinPermiso(maeModo === 'reemplazar' ? 'prod_reemplazar' : 'prod_cargar')) return;
     maeTmp = null;
-    abrirModal(`<div class="fila-sb"><span class="h2 fila gap8">${maeModo === 'reemplazar' ? 'Reemplazar todos los productos' : 'Actualizar productos'} ${ayudaHtml('Sube el Excel maestro con las columnas COD, Texto breve de material, Unidad medida base, Equiv Kg, Categoría, Subcategoría, Observaciones Abastecimiento, EAN 13, EAN 13, EAN 14, UM PROVEEDOR, UND / CJ, LARGO, ANCHO, ALTO y OBSERVACIONES. Los datos que vengan en el Excel se actualizan; si una celda viene vacía, se deja lo que ya tenía el producto. El nombre de los productos que ya existen no se cambia.')}</span>${btnCerrar()}</div>
+    abrirModal(`<div class="fila-sb"><span class="h2 fila gap8">${maeModo === 'reemplazar' ? 'Reemplazar todos los productos' : 'Actualizar productos'} ${ayudaHtml('Obligatorias: código (COD o Material), nombre (Texto breve de material) y unidad de medida (Unidad medida base). Si trae más columnas se cargan también: Código Nutresa, Equiv Kg, Categoría, Subcategoría, Observaciones Abastecimiento, EAN 13, EAN 13, EAN 14, UM PROVEEDOR, UND / CJ, LARGO, ANCHO, ALTO y OBSERVACIONES. Lo que el Excel no trae se deja como estaba. Los datos que vengan en el Excel se actualizan; si una celda viene vacía, se deja lo que ya tenía el producto. El nombre de los productos que ya existen no se cambia.')}</span>${btnCerrar()}</div>
       <label for="maeArch" class="btn btn-pri btn-xl mt12" role="button" tabindex="0">Escoger el Excel</label>
       <input id="maeArch" type="file" accept=".xlsx,.xls,.csv" class="oculto">
       <div id="maeCaja" class="mt12"></div>
@@ -9284,14 +9303,18 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
         } else filas = new TextDecoder('utf-8').decode(r.result).split(/\r?\n/).map(l => l.split(/[;\t]/).map(c => c.replace(/^"|"$/g, '').trim()));
         const t = v => sinTilde(String(v || '')).toUpperCase().replace(/\s+/g, ' ').trim();
-        const iCab = filas.findIndex(x => x.some(c => /^COD/.test(t(c))) && x.some(c => /^EAN/.test(t(c))));
-        if (iCab < 0) return errForm('No encontré las columnas COD y EAN en ese archivo. Revisa que sea el maestro de productos.');
-        const cab = filas[iCab].map(t), col = re => cab.findIndex(c => re.test(c));
-        const e13 = cab.map((c, i) => /^EAN ?13/.test(c) ? i : -1).filter(i => i >= 0);
-        const C = { codigo: [col(/^COD(IGO)?$/), col(/^COD/)].find(i => i >= 0), nombre: col(/TEXTO BREVE|DESCRIPCION/), unidadMedida: col(/UNIDAD MEDIDA BASE|^UMB$/),
+        // Obligatorias: código, nombre y unidad de medida. Todo lo demás se carga si viene.
+        const colNom = c => c.findIndex(x => /TEXTO BREVE|DESCRIPCION|^NOMBRE|^PRODUCTO$/.test(x));
+        const colUm = c => c.findIndex(x => /UNIDAD (DE )?MEDIDA|^UMB$|^UM$|^U\.? ?M\.?$/.test(x) && !/PROVEEDOR/.test(x));
+        const ft = filaTitulos(filas, [['código (COD o Material)', colCodProd], ['nombre (Texto breve de material)', colNom], ['unidad de medida (Unidad medida base)', colUm]], t);
+        if (ft.i < 0) return errForm(`Al archivo le falta la columna de ${faltanTxt(ft.faltan)}. Para cargar productos el Excel debe traer código, nombre y unidad de medida.`);
+        const iCab = ft.i, cab = ft.cab, col = re => cab.findIndex(c => re.test(c));
+        const e13 = cab.map((c, i) => /^EAN ?13|^EAN$/.test(c) ? i : -1).filter(i => i >= 0);
+        const C = { codigo: colCodProd(cab), nombre: colNom(cab), unidadMedida: colUm(cab), codigoNutresa: col(/NUTRESA/),
           equivKg: col(/EQUIV/), categoria: col(/^CATEGORIA/), subcategoria: col(/SUBCATEGORIA/), obsAbast: col(/OBSERVACIONES ABAST/),
           ean: e13[0] ?? -1, ean2: e13[1] ?? -1, ean14: col(/^EAN ?14/), umProveedor: col(/UM PROVEEDOR/), undPorCaja: col(/^UND ?\/ ?CJ|UND.*CJ/),
           largo: col(/^LARGO/), ancho: col(/^ANCHO/), alto: col(/^ALTO/), observaciones: cab.findIndex(c => c === 'OBSERVACIONES') };
+        const cols = Object.keys(C).filter(k => C[k] >= 0);
         const val = (x, k) => { const i = C[k]; if (i < 0 || i === undefined) return ''; const v = x[i]; return typeof v === 'number' ? String(v) : String(v ?? '').trim(); };
         const cod = v => String(v ?? '').trim().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
         const ean = v => String(v ?? '').replace(/\.0+$/, '').replace(/[\s-]/g, '');
@@ -9307,8 +9330,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         if (!lista.length) return errForm('El archivo no trae productos debajo de los títulos.');
         const existen = lista.filter(o => prodDe(o.codigo)).length, nuevos = lista.length - existen;
         const con13 = lista.filter(o => o.ean || o.ean2).length, con14 = lista.filter(o => o.ean14).length;
-        const faltanCols = [['nombre', 'Texto breve'], ['unidadMedida', 'Unidad medida base'], ['ean14', 'EAN 14'], ['undPorCaja', 'UND / CJ']].filter(([k]) => C[k] < 0).map(([, n]) => n);
-        maeTmp = { archivo: f.name, filas: lista };
+        const NOMC = { codigoNutresa: 'Código Nutresa', equivKg: 'Equiv Kg', categoria: 'Categoría', subcategoria: 'Subcategoría', obsAbast: 'Observaciones Abastecimiento',
+          ean: 'EAN 13', ean2: 'otro EAN 13', ean14: 'EAN 14', umProveedor: 'UM proveedor', undPorCaja: 'UND / CJ', largo: 'Largo', ancho: 'Ancho', alto: 'Alto', observaciones: 'Observaciones' };
+        const traeCols = Object.keys(NOMC).filter(k => C[k] >= 0).map(k => NOMC[k]);
+        maeTmp = { archivo: f.name, filas: lista, cols };
         $('fErr').hidden = true;
         if (maeModo === 'reemplazar') {
           const enArch = new Set(lista.map(o => o.codigo));
@@ -9316,8 +9341,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           const conStock = new Set(sede.lineas.map(l => l.productoId));
           const fueraStock = fuera.filter(p => conStock.has(p.id)).length;
           $('maeCaja').innerHTML = `<div class="info"><b>${lista.length}</b> productos en el archivo · <b>${existen}</b> ya están · <b>${nuevos}</b> nuevos</div>
-            ${faltanCols.length ? `<span class="small txt-naranja mt8">No encontré estas columnas: ${faltanCols.map(esc).join(', ')}. Esos datos quedan vacíos.</span>` : ''}
-            <div class="alerta-fefo mt12"><b>Ojo:</b> los productos quedan exactamente como vienen en el Excel (nombre, datos y EAN; lo vacío queda vacío).
+            ${colsHtml(traeCols)}
+            <div class="alerta-fefo mt12"><b>Ojo:</b> los productos quedan exactamente como vienen en el Excel en las columnas que trae (lo vacío queda vacío). Los datos de columnas que el Excel no trae se dejan como estaban.
               <b>${fuera.length}</b> producto${fuera.length === 1 ? '' : 's'} que no ${fuera.length === 1 ? 'viene' : 'vienen'} en el Excel se ${fuera.length === 1 ? 'desactiva' : 'desactivan'}${fueraStock ? ` (<b class="txt-rojo">${fueraStock} tienen producto en el plano de esta sede</b>)` : ''}: ya no salen en las listas, pero su historial sigue guardado.</div>
             <div class="dos mt12"><button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button>
               <button id="maeOk" class="btn btn-sal-solido btn-xl" onclick="if (this.dataset.ok !== '1') { this.dataset.ok = '1'; this.textContent = '¿Seguro? Toca otra vez'; return; } guardarMaestro()">Reemplazar todo</button></div>`;
@@ -9325,15 +9350,18 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         }
         $('maeCaja').innerHTML = `<div class="info"><b>${lista.length}</b> productos en el archivo · <b>${existen}</b> ya están en Productos${nuevos ? ` · <span class="txt-naranja"><b>${nuevos}</b> no están</span>` : ''}<br>
             <b>${con13}</b> con EAN 13 · <b>${con14}</b> con EAN 14 (caja)</div>
-          ${faltanCols.length ? `<span class="small txt-naranja mt8">No encontré estas columnas: ${faltanCols.map(esc).join(', ')}. Esos datos no se cargan.</span>` : ''}
+          ${colsHtml(traeCols)}
           ${nuevos ? `<label class="fila gap8 mt12"><input type="checkbox" id="maeCrear" checked> <span>${nuevos === 1 ? 'Crear el que no está' : `Crear los ${nuevos} que no están`} ${ayudaHtml('Se crean con el nombre del Excel y el código Nutresa igual al código. Después los puedes corregir en «Editar productos».')}</span></label>` : ''}
-          <label class="fila gap8 mt8"><input type="checkbox" id="maeReemp" onchange="$('maeAviso').hidden = !this.checked"> <span>Esta vez, <b>reemplazar los EAN</b> que ya tienen ${ayudaHtml('Úsalo solo para quitar EAN de prueba: los EAN de los productos del archivo quedan exactamente como vienen en el Excel (si en el Excel no traen EAN, se les quita). Sin marcar, solo se llenan los EAN que estén vacíos y no se cambia ninguno que ya exista.')}</span></label>
-          <p id="maeAviso" class="small txt-rojo" hidden>Se borran los EAN que tienen hoy los ${existen} productos del archivo y quedan los del Excel.</p>
+          ${C.ean < 0 && C.ean2 < 0 && C.ean14 < 0 ? '' : `<label class="fila gap8 mt8"><input type="checkbox" id="maeReemp" onchange="$('maeAviso').hidden = !this.checked"> <span>Esta vez, <b>reemplazar los EAN</b> que ya tienen ${ayudaHtml('Úsalo solo para quitar EAN de prueba: los EAN de los productos del archivo quedan exactamente como vienen en el Excel (si en el Excel no traen EAN, se les quita). Sin marcar, solo se llenan los EAN que estén vacíos y no se cambia ninguno que ya exista.')}</span></label>
+          <p id="maeAviso" class="small txt-rojo" hidden>Se borran los EAN que tienen hoy los ${existen} productos del archivo y quedan los del Excel.</p>`}
           <div class="dos mt12"><button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button>
             <button id="maeOk" class="btn btn-pri btn-xl" onclick="guardarMaestro()">Cargar ${lista.length} productos</button></div>`;
       } catch (e) { errForm('No se pudo leer el archivo: ' + e.message); }
     };
     r.readAsArrayBuffer(f);
+  }
+  function colsHtml(l) {
+    return `<span class="small mt8">${l.length ? `Además del código, nombre y unidad, trae: <b>${l.map(esc).join(', ')}</b>.` : 'Solo trae código, nombre y unidad de medida.'} Lo que el Excel no trae se deja como estaba.</span>`;
   }
   function guardarMaestro() {
     const b = $('maeOk');
@@ -9341,7 +9369,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     b.disabled = true; b.textContent = 'Cargando…';
     const reemplazarEan = !!($('maeReemp') && $('maeReemp').checked), crear = !!($('maeCrear') && $('maeCrear').checked);
     const reemplazarTodo = maeModo === 'reemplazar';
-    llamar('bdCargarMaestroProductos', { filas: maeTmp.filas, reemplazarEan, crear, reemplazarTodo, usuario: ses.nombre }).then(r => {
+    llamar('bdCargarMaestroProductos', { filas: maeTmp.filas, cols: maeTmp.cols, reemplazarEan, crear, reemplazarTodo, usuario: ses.nombre }).then(r => {
       ini.productos = r.productos; prodRefrescado();
       pitido();
       const lst = (l, n) => l.length ? `<span class="small mt8">${n} (${l.length}): ${l.slice(0, 20).map(esc).join(' · ')}${l.length > 20 ? '…' : ''}</span>` : '';
@@ -10796,10 +10824,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
         } else filas = new TextDecoder('utf-8').decode(r.result).split(/\r?\n/).map(l => l.split(/[;\t,]/).map(c => c.replace(/^"|"$/g, '').trim()));
         const t = v => sinTilde(String(v || '')).toUpperCase().replace(/\s+/g, ' ').trim();
-        const iCab = filas.findIndex(x => x.some(c => /COD/.test(t(c))) && x.some(c => /EAN|GS1|128/.test(t(c))));
-        if (iCab < 0) return errForm('No encontré las columnas de código y EAN en ese archivo.');
-        const cab = filas[iCab].map(t), col = re => cab.findIndex(c => re.test(c));
-        const cCod = [col(/COD.*(ATL|AFS)/), col(/^COD/), col(/COD/)].find(i => i >= 0);
+        const ft = filaTitulos(filas, [['código (COD o Material)', colCodProd], ['EAN (EAN 13, EAN 14 o GS1-128)', c => c.findIndex(x => /EAN|GS1|128|DUN/.test(x))]], t);
+        if (ft.i < 0) return errForm(`Al archivo le falta la columna de ${faltanTxt(ft.faltan)}. Debe traer el código del producto y sus EAN.`);
+        const iCab = ft.i, cab = ft.cab, col = re => cab.findIndex(c => re.test(c));
+        const cCod = colCodProd(cab);
         const e13 = cab.map((c, i) => /EAN ?13|^EAN$|EAN (DEL )?PRODUCTO|^OTRO EAN/.test(c) ? i : -1).filter(i => i >= 0);
         const C = { codigoBarras: e13[0] ?? -1, ean2: e13[1] ?? -1, ean14: col(/EAN ?14|EAN (DE LA )?CAJA|DUN/), gs1: col(/GS1|128/) };
         if (Object.values(C).every(i => i < 0)) return errForm('No encontré columnas de EAN 13, EAN 14 o GS1-128.');
@@ -10940,10 +10968,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
         } else filas = new TextDecoder('utf-8').decode(r.result).split(/\r?\n/).map(l => l.split(/[;,\t]/).map(c => c.replace(/^"|"$/g, '').trim()));
         const t = v => sinTilde(String(v || '')).toUpperCase().trim();
-        const iCab = filas.findIndex(x => x.some(c => /COD/.test(t(c))) && x.some(c => /ALMACEN/.test(t(c))));
-        if (iCab < 0) return errForm('No encontré las columnas de código y ALMACEN en ese archivo.');
-        const cab = filas[iCab].map(t), col = re => cab.findIndex(c => re.test(c));
-        const cCod = [col(/COD.*(ATL|AFS)/), col(/^COD/), col(/COD/)].find(i => i >= 0), cAlm = col(/ALMACEN/);
+        const ft = filaTitulos(filas, [['código (COD o Material)', colCodProd], ['almacén (Almacén)', c => c.findIndex(x => /ALMACEN/.test(x))]], t);
+        if (ft.i < 0) return errForm(`Al archivo le falta la columna de ${faltanTxt(ft.faltan)}. Debe traer el código del producto y su almacén.`);
+        const iCab = ft.i, cab = ft.cab, col = re => cab.findIndex(c => re.test(c));
+        const cCod = colCodProd(cab), cAlm = col(/ALMACEN/);
         const cod = v => String(v ?? '').trim().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
         const ok = [], malos = new Set();
         filas.slice(iCab + 1).forEach(x => {
@@ -11234,7 +11262,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const ultResp = leerLS('ultResp');
     return `<div class="col gap12">${avisoCola()}${rotTabsHtml()}
       <div class="col gap4"><span class="h2">Rotular</span>
-        <span class="muted small">Llena un rótulo, dale <b>Guardar rótulo</b> y sigue con el siguiente. Cuando termines, eliges cuáles imprimir.</span></div>
+        <span class="muted small">Llena un rótulo y dale <b>Imprimir</b> para sacarlo de una, o <b>Guardar</b> para imprimirlo después.</span></div>
       <div class="rt-arriba">
       <div class="card col gap4">
         <span class="h3">Rótulo ${tanda.length + 1}</span>
@@ -11260,8 +11288,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
               <input id="rtN" class="campo" type="number" inputmode="numeric" min="1" max="50" value="1" oninput="rtNTexto()">
               <button type="button" class="btn btn-sec" onclick="rtNPaso(1)" aria-label="Una más">+</button></div>
             <span class="muted small">Cada estiba sale con su propio código de barras.</span></div>
-          <button id="rtOk" class="btn btn-pri btn-xl" onclick="crearRotulo()">Guardar rótulo</button>
+          <div class="rt-guardar">
+            <button id="rtImp" class="btn btn-pri btn-xl" onclick="crearRotulo(true)"><span>Imprimir</span></button>
+            <button id="rtOk" class="btn btn-sec btn-xl" onclick="crearRotulo()">Guardar</button></div>
         </div>
+        <span class="muted small fila gap8">«Imprimir» guarda y saca el rótulo de una. «Guardar» lo deja en «Por imprimir» para después. ${ayudaHtml('Imprimir: el rótulo se guarda y se manda a la impresora enseguida. Guardar: queda guardado en «Por imprimir» y en esta tanda, para imprimirlo después aquí o desde otro equipo.')}</span>
       </div>
 
       <div class="col gap12">
@@ -11605,7 +11636,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
 
   // Guarda un rótulo completo y deja el formulario listo para el siguiente
-  function crearRotulo() {
+  // imprimir: además de guardarlo, lo manda a la impresora enseguida
+  function crearRotulo(imprimir) {
     const p = buscarProducto($('rtCod').value);
     if (!p) return errForm('Producto no encontrado. Elígelo de la lista o escanéalo.');
     const datos = { codigo: p.id, tipo: rt.tipo, recibo: $('rtRec').value, vencimiento: $('rtVen').value, responsable: ses.nombre, usuario: ses.nombre };
@@ -11627,18 +11659,26 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     guardarLS('ultResp', datos.responsable);
     recordarRecibo(datos.recibo);
     const n = Math.max(1, Math.min(50, Math.floor(Number($('rtN') ? $('rtN').value : 1)) || 1));
-    const b = $('rtOk');
-    b.disabled = true; b.textContent = n > 1 ? `Guardando 1 de ${n}…` : 'Guardando…';
+    const b = imprimir ? $('rtImp') : $('rtOk'), otro = imprimir ? $('rtOk') : $('rtImp'), antes = b.innerHTML;
+    b.disabled = true; if (otro) otro.disabled = true; b.textContent = n > 1 ? `Guardando 1 de ${n}…` : 'Guardando…';
     crearIguales(datos, n, b).then(creados => {
       const e = creados[creados.length - 1];
       if (rt.tipo === 'NORMAL') p.undPorCaja = Number(e.embalaje) || p.undPorCaja;
       pitido();
-      toast(n > 1 ? `${n} rótulos guardados (${creados[0].id} a ${e.id}), cada uno con su código. Sigue con el siguiente.`
-        : `Rótulo ${e.id} guardado. Sigue con el siguiente.`, 'ok');
+      if (imprimir) {
+        // Ya salieron: no quedan marcados para imprimir otra vez ni en «Por imprimir»
+        const ids = new Set(creados.map(x => x.id));
+        tanda.forEach(x => { if (ids.has(x.id)) x.imprimir = false; });
+        guardarTanda();
+        if (piLista) piLista = piLista.filter(x => !ids.has(x.id));
+      }
+      toast(n > 1 ? `${n} rótulos ${imprimir ? 'guardados y enviados a imprimir' : 'guardados'} (${creados[0].id} a ${e.id}), cada uno con su código. Sigue con el siguiente.`
+        : `Rótulo ${e.id} ${imprimir ? 'guardado y enviado a imprimir' : 'guardado'}. Sigue con el siguiente.`, 'ok');
       pintarApp();
+      if (imprimir) imprimirRotulo(creados, 1, leerLS('rtTam') === '10x15' ? '10x15' : 'carta');
       if (colaRot) return siguienteCola(e);
       if ($('rtCod')) $('rtCod').focus();
-    }).catch(err => { errForm(err.message); b.disabled = false; b.textContent = 'Guardar rótulo'; });
+    }).catch(err => { errForm(err.message); b.disabled = false; if (otro) otro.disabled = false; b.innerHTML = antes; rtNTexto(); });
   }
 
   // Crea n rótulos con la misma información; cada uno con su propio identificador (E000123, E000124…)
@@ -11666,7 +11706,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   function rtNPaso(d) { const c = $('rtN'); c.value = Math.max(1, Math.min(50, (Number(c.value) || 1) + d)); rtNTexto(); }
   function rtNTexto() {
     const n = Math.max(1, Math.min(50, Math.floor(Number($('rtN').value)) || 1));
-    if ($('rtOk') && !$('rtOk').disabled) $('rtOk').textContent = n > 1 ? `Guardar ${n} rótulos` : 'Guardar rótulo';
+    if ($('rtOk') && !$('rtOk').disabled) $('rtOk').textContent = n > 1 ? `Guardar ${n}` : 'Guardar';
+    if ($('rtImp') && !$('rtImp').disabled) $('rtImp').innerHTML = `<span>${n > 1 ? `Imprimir ${n}` : 'Imprimir'}</span>`;
   }
 
   // Duplicar desde la tabla: más estibas con la misma información de un rótulo que ya existe
@@ -17689,19 +17730,25 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   const rxLotesTxt = e => (e.lotes || []).map(l => `${esc(l.lote || '—')} · ${l.venc ? fCorta(l.venc) : '—'}${(e.lotes || []).length > 1 ? ` (${rx.tipo === 'PESO' ? (rxSuelto() ? '' : l.cajas + ' cj · ') + rxN(+l.kg.toFixed(2)) + ' kg' : rxN(l.cajas) + (rxSuelto() ? ' und' : ' cj')})` : ''}`).join(' / ');
   const esDocLista = () => rcAct && rcAct.tipo === 'LISTA';            // FACTURA, OC, TRASLADO y «Con OC» de antes: solo lo del documento
   const esLibre = () => rcAct && (rcAct.tipo === 'CIEGO' || rcAct.documento === 'LIBRE');
-  function rxPara(codigo, suelto) {
+  // modo: 'CAJA' (caja o cava), 'SUELTO' (por unidad) o 'PESO' (peso variable). Sin modo: el que se usó la última vez
+  // con este producto en este equipo; si nunca se escogió, peso variable si el documento viene en kg y si no, caja.
+  function rxPara(codigo, modo) {
     const p = prodDe(codigo), b = rxVacio();
     b.codigo = p.id;
     const pend = rcAct.items.find(i => i.codigo === p.id && i.pendiente) || rcAct.items.find(i => i.codigo === p.id);
     b.unidad = pend && pend.unidad ? pend.unidad : umRecibo(p);
-    b.tipo = b.unidad === 'KG' ? 'PESO' : 'NORMAL';
     b.undX = p.undPorCaja || 1;
+    let m = typeof modo === 'string' ? modo : modo === true ? 'SUELTO' : modo === false ? 'CAJA' : (rxMem('rxModo')[p.id] || '');
+    const viejoSuelto = !!rxMem('rxSuelto')[p.id];   // lo que quedó recordado con la versión anterior
+    let pesoSuelto = false;
+    if (!m) { m = b.unidad === 'KG' ? 'PESO' : viejoSuelto ? 'SUELTO' : 'CAJA'; pesoSuelto = m === 'PESO' && viejoSuelto; }
+    if (m === 'PESO') { b.tipo = 'PESO'; b.unidad = 'KG'; b.suelto = pesoSuelto; }
+    else if (m === 'SUELTO') { b.tipo = 'NORMAL'; b.unidad = 'UND'; b.undX = 1; b.suelto = true; }
+    else { b.tipo = 'NORMAL'; b.suelto = false; if (b.unidad === 'KG') b.unidad = 'CJ'; }
     // Lote y vencimiento que ya se usaron en este recibo para este producto: se ofrecen de una
     const ult = rcAct.items.filter(i => i.codigo === p.id && !i.pendiente && i.lote).slice(-1)[0];
     if (ult) { b.lote = ult.lote; b.venc = ult.vencimiento; }
     else if (rxMem('rxSinLote')[p.id]) b.lote = 'SIN LOTE';   // este producto no trae lote
-    b.suelto = suelto === undefined ? !!rxMem('rxSuelto')[p.id] : !!suelto;
-    if (b.suelto && b.tipo === 'NORMAL') { b.unidad = 'UND'; b.undX = 1; }   // suelto: se cuenta por unidad
     return b;
   }
 
@@ -17815,10 +17862,9 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           <b class="rx-prod">${esc(p.id)} · ${esc(p.nombre)}</b>
           <span class="small muted">${p.codigoNutresa ? 'Nutresa ' + esc(p.codigoNutresa) + ' · ' : ''}${peso ? 'Peso variable (kg)' : suelto ? 'Por unidad' : `${rx.undX} und por caja`}</span></div>
         <button class="link" onclick="rxDescartar()">${rxConCosas() ? 'Descartar' : 'Cambiar'}</button></div>
-      <div class="rx-modo" role="radiogroup" aria-label="¿Cómo viene?"><span class="small muted">Viene</span>
-        <button type="button" role="radio" aria-checked="${!suelto}" class="${suelto ? '' : 'on'}" onclick="rxModo(false)">En caja</button>
-        <button type="button" role="radio" aria-checked="${suelto}" class="${suelto ? 'on' : ''}" onclick="rxModo(true)">Suelto</button>
-        ${ayudaHtml(peso ? 'En caja: se cuentan las cajas y los kg. Suelto: solo los kg (el rótulo lleva 1 en cajas). Queda recordado para este producto en este equipo.' : 'En caja: se cuentan las cajas. Suelto: solo la cantidad en unidades (el rótulo lleva 1 en cajas). Queda recordado para este producto en este equipo.')}</div>
+      <div class="rx-modo" role="radiogroup" aria-label="¿Cómo viene?">
+        ${[['CAJA', 'Caja / cava'], ['SUELTO', 'Suelto'], ['PESO', 'Peso variable']].map(([m, t]) => `<button type="button" role="radio" aria-checked="${rxModoAct() === m}" class="${rxModoAct() === m ? 'on' : ''}" onclick="rxModo('${m}')">${t}</button>`).join('')}
+        ${ayudaHtml('Caja / cava: se cuentan las cajas (o cavas) y se multiplican por las unidades de cada una. Suelto: se escribe la cantidad en unidades (el rótulo lleva 1 en cajas). Peso variable: se escriben los kg y las cajas o cavas, o se escanea la etiqueta GS1 y el peso se suma solo. Queda recordado para este producto en este equipo.')}</div>
       ${ult.gs1 ? `<div class="rx-leido"><span class="rx-tag">Leído de GS1-128</span>
           <span><span class="muted small">Lote</span><b>${esc(ult.lote || '—')}</b></span><span><span class="muted small">Vence</span><b>${ult.venc ? fFecha(ult.venc) : '—'}</b></span>
           ${ult.kg != null ? `<span><span class="muted small">Peso${ult.libras != null ? ' (venía en libras)' : ''}</span><b>${ult.libras != null ? `${rxN(ult.libras)} lb → ` : ''}${rxN(ult.kg)} kg</b></span>` : ''}</div>` : ''}
@@ -17827,35 +17873,37 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         <div><label class="lbl" for="rxLote">Lote</label><input id="rxLote" class="campo ${falta === 'lote' ? 'rx-pedir' : ''}" autocomplete="off" spellcheck="false" value="${sinLote ? '' : esc(rx.lote)}" placeholder="${sinLote ? 'Sin lote' : 'Lote'}" ${sinLote ? 'disabled' : ''}
             oninput="rx.lote=this.value.trim(); guardarRx()" onkeydown="rxTeclaLote(event, this)">
           <label class="rx-chk"><input type="checkbox" id="rxSinLote" ${sinLote ? 'checked' : ''} onchange="rxSinLote(this.checked)"> Sin lote</label></div>
-        <div><label class="lbl" for="rxVen">Vence <span class="muted small">(ddmmaa)</span></label><input id="rxVen" class="campo ${falta === 'venc' ? 'rx-pedir' : ''}" inputmode="numeric" autocomplete="off" placeholder="150527" value="${rxFechaTxt(rx.venc)}"
-            onchange="rxVence(this)" onkeydown="rxTeclaVence(event, this)"></div>
+        <div><label class="lbl" for="rxVen">Vence <span class="muted small">(dd/mm/aa)</span></label><input id="rxVen" class="campo ${falta === 'venc' ? 'rx-pedir' : ''}" inputmode="numeric" autocomplete="off" placeholder="15/05/27" value="${rxFechaTxt(rx.venc)}"
+            oninput="rxFechaMask(this, event)" onchange="rxVence(this)" onkeydown="rxTeclaVence(event, this)"></div>
       </div>
       ${peso ? `<div class="rx-man ${suelto ? 'rx-man1' : ''}"><div><label class="lbl" for="rxKg">Kg${suelto ? '' : ' (sin etiqueta GS1)'}</label><input id="rxKg" class="campo" type="number" inputmode="decimal" step="any" min="0" placeholder="0,00" ${enter}></div>
-          ${suelto ? '' : `<div><label class="lbl" for="rxCjKg">Cajas</label><input id="rxCjKg" class="campo" type="number" inputmode="numeric" min="1" value="1" ${enter}></div>`}
-          <button class="btn btn-sec btn-mini rx-agr" onclick="rxManual()">Agregar</button>${rep}</div>
+          ${suelto ? '' : `<div><label class="lbl" for="rxCjKg">Cajas / cavas</label><input id="rxCjKg" class="campo" type="number" inputmode="numeric" min="1" value="1" ${enter}></div>`}
+          <button class="btn btn-pri btn-mini rx-agr" onclick="rxManual()">${rxImpAgr() ? 'Agregar e imprimir' : 'Agregar'}</button>${rep}</div>
         <span class="small muted">${suelto ? 'Escribe los kg y da Enter. Si escaneas la etiqueta GS1, el peso se suma solo.' : 'Con la etiqueta GS1 el peso se suma solo. Sin etiqueta: escribe los kg y da Enter.'}</span>`
       : suelto ? `<div class="rx-man rx-man1"><div><label class="lbl" for="rxCantS">Cantidad (und)</label><input id="rxCantS" class="campo" type="number" inputmode="decimal" step="any" min="0" placeholder="0" ${enter}></div>
-          <button class="btn btn-sec btn-mini rx-agr" onclick="rxManual()">Agregar</button>${rep}</div>
+          <button class="btn btn-pri btn-mini rx-agr" onclick="rxManual()">${rxImpAgr() ? 'Agregar e imprimir' : 'Agregar'}</button>${rep}</div>
         <span class="small muted">Escribe cuántas unidades y da Enter.</span>`
-      : `<div class="rx-man"><div><label class="lbl" for="rxCj">Cajas</label><input id="rxCj" class="campo" type="number" inputmode="numeric" min="1" value="1" ${enter}></div>
-          <div><label class="lbl" for="rxUnd">Und × caja</label><input id="rxUnd" class="campo" type="number" inputmode="numeric" min="1" value="${rx.undX}" onchange="rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar()"
+      : `<div class="rx-man"><div><label class="lbl" for="rxCj">Cajas / cavas</label><input id="rxCj" class="campo" type="number" inputmode="numeric" min="1" value="1" oninput="rxCalc()" ${enter}></div>
+          <div><label class="lbl" for="rxUnd">Und × caja</label><input id="rxUnd" class="campo" type="number" inputmode="numeric" min="1" value="${rx.undX}" oninput="rxCalc()" onchange="rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar()"
             onkeydown="if (event.key === 'Enter') { event.preventDefault(); rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar(); const c=$('rxCj'); if (c) { c.focus(); c.select(); } }"></div>
-          <button class="btn btn-sec btn-mini rx-agr" onclick="rxManual()">Agregar</button>${rep}</div>
+          <button class="btn btn-pri btn-mini rx-agr" onclick="rxManual()">${rxImpAgr() ? 'Agregar e imprimir' : 'Agregar'}</button>${rep}</div>
+        <div id="rxCalc" class="rx-calc" aria-live="polite">${rxCalcTxt(1, rx.undX)}</div>
         <span class="small muted">Cada vez que escaneas el código de este producto se suma 1 caja. Para sumar varias, escribe las cajas y da Enter.</span>`}
       <div class="col gap4">
         <div class="fila-sb small"><b class="muted">LO QUE LLEVO DE ESTE PRODUCTO</b><b>${peso ? (suelto ? `${rxN(+totKg.toFixed(2))} kg` : `${totCj} cj · ${rxN(+totKg.toFixed(2))} kg`) : suelto ? `${rxN(totCj)} und` : `${totCj} cj · ${rxN(totCj * rx.undX)} und`}</b></div>
         ${ests.length ? `<div class="rx-ests">${rx.estibas.map((e, i) => (e.cajas > 0 || e.kg > 0) ? `<div class="rx-est ${i === rx.act && !e.cerrada ? 'act' : ''}">
-          <button class="rx-est-n" onclick="rxSeguirEstiba(${i})" title="${i === rx.act && !e.cerrada ? 'Aquí cae lo que escanees' : 'Seguir llenando esta estiba'}">Estiba ${e.n}${i === rx.act && !e.cerrada ? '<span class="small"> · actual</span>' : ''}</button>
-          <span class="flex1 small"><b>${rxQtyTxt(e)}</b>
-            ${(e.lotes || []).length > 1 ? `<span class="tag amar">${e.lotes.length} lotes${rxVencs(e).length > 1 ? ` · ${rxVencs(e).length} vencimientos` : ''}</span>` : ''}<br><span class="muted">${rxLotesTxt(e)}</span></span>
-          <span class="small ${e.etq && !e.cambio ? 'txt-verde' : e.cambio ? 'txt-naranja' : 'muted'}">${e.etq ? (e.cambio ? `${esc(e.etq)} · cambió: reimprimir` : `Rótulo ${esc(e.etq)} ✓${e.vencImpreso ? ' · vence ' + fCorta(e.vencImpreso) : ''}`) : e.cerrada ? 'Cerrada' : 'Abierta'}</span>
-          <button class="btn btn-sec btn-mini" onclick="rxImprimir(${i})">${e.etq && !e.cambio ? 'Reimprimir' : 'Imprimir'}</button>
-          ${e.etq ? '' : `<button class="icono icono-claro" aria-label="Quitar la estiba ${e.n}" onclick="rxQuitarEstiba(${i})">${ICONOS.cerrar}</button>`}
+          <button class="rx-est-n" onclick="rxSeguirEstiba(${i})" title="${i === rx.act && !e.cerrada ? 'Aquí cae lo que escanees' : 'Seguir llenando esta estiba'}">E${e.n}${i === rx.act && !e.cerrada ? '<small>actual</small>' : ''}</button>
+          <span class="rx-est-i"><b class="rx-est-q">${rxQtyTxt(e)}</b>${(e.lotes || []).length > 1 ? ` <span class="tag amar">${e.lotes.length} lotes${rxVencs(e).length > 1 ? ` · ${rxVencs(e).length} venc.` : ''}</span>` : ''}
+            <span class="rx-est-l">${rxLotesTxt(e)}</span>
+            <span class="rx-est-s ${e.etq && !e.cambio ? 'txt-verde' : e.cambio ? 'txt-naranja' : 'muted'}">${e.etq ? (e.cambio ? `${esc(e.etq)} · cambió: reimprimir` : `Rótulo ${esc(e.etq)} ✓`) : e.cerrada ? 'Cerrada · sin imprimir' : 'Abierta · sin imprimir'}</span></span>
+          <span class="rx-est-b"><button class="btn btn-sec btn-mini" onclick="rxImprimir(${i})">${e.etq && !e.cambio ? 'Reimprimir' : 'Imprimir'}</button>
+          <button class="icono icono-claro" aria-label="Quitar la estiba ${e.n}" title="Quitar la estiba" onclick="rxQuitarEstiba(${i})">${ICONOS.cerrar}</button></span>
           ${(e.movs || []).length ? `<details class="rx-movs" ${rx.verMovs === e.n ? 'open' : ''} ontoggle="rxVerMovs(${e.n}, this.open)"><summary>Ver lo cargado (${e.movs.length})</summary>
             <ol class="rx-movs-l">${e.movs.map((m, k) => `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${suelto ? 'und' : 'cj'}` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
               <button type="button" class="icono icono-claro rx-movs-x" aria-label="Quitar esta carga" title="Quitar" onclick="rxQuitarMov(${i}, ${k})">${ICONOS.cerrar}</button></li>`).join('')}</ol></details>` : ''}</div>` : '').join('')}</div>`
           : `<span class="small muted">Todavía no has ${suelto ? 'agregado cantidad' : 'escaneado cajas'} de este producto.</span>`}
       </div>
+      <label class="rx-chk rx-impagr"><input type="checkbox" ${rxImpAgr() ? 'checked' : ''} onchange="guardarLS('rxImpAgr', this.checked ? 1 : 0); rxPintar()"> Imprimir el rótulo al tocar «Agregar» ${ayudaHtml('Prendido: al tocar «Agregar» (o «Repetir») lo que escribiste queda como una estiba y su rótulo sale enseguida; lo siguiente va en una estiba nueva. Apagado: se va sumando a la misma estiba y la imprimes tú con «Imprimir». Lo que escaneas caja por caja no imprime solo. «+ Nueva estiba» cierra la estiba sin imprimir.')}</label>
       <div class="rx-bots">
         <button class="btn btn-sec" onclick="rxNuevaEstiba()" ${ests.length ? '' : 'disabled'}>+ Nueva estiba</button>
         <span class="rx-copias"><label for="rxCop" class="small muted">Copias</label><button type="button" aria-label="Menos copias" onclick="rxCopias((rx.copias||1)-1)">−</button><input id="rxCop" type="number" inputmode="numeric" min="1" max="50" value="${rx.copias || 1}"
@@ -17865,6 +17913,14 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       </div>
       <details class="small"><summary>Novedad (opcional)</summary><input id="rxNov" class="campo mt4" placeholder="Ej. 2 cajas golpeadas" value="${esc(rx.novedad || '')}" oninput="rx.novedad=this.value; guardarRx()"></details>`;
   }
+  // Caja / cava: lo que da la multiplicación mientras se escribe (3 cj × 12 und = 36 und)
+  const rxCalcTxt = (cj, und) => (cj > 0 && und > 0) ? `<b>${rxN(cj)}</b> cj × <b>${rxN(und)}</b> und = <b class="rx-calc-t">${rxN(cj * und)} und</b>` : '';
+  function rxCalc() {
+    const c = $('rxCalc'); if (!c) return;
+    c.innerHTML = rxCalcTxt(Math.round(num(($('rxCj') || {}).value) || 0), Math.round(num(($('rxUnd') || {}).value) || 0));
+  }
+  // Imprimir al agregar (se recuerda en este equipo; viene prendido)
+  const rxImpAgr = () => leerLS('rxImpAgr') !== 0;
   // Copias del rótulo: se escriben o con − / +
   function rxCopias(v, escrito) {
     const n = Math.round(Number(v));
@@ -17873,13 +17929,16 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const c = $('rxCop'); if (c && !escrito) c.value = rx.copias;
   }
   // En caja o suelto (se recuerda por producto en este equipo)
-  function rxModo(suelto) {
-    if (!rx || !rx.codigo || rxSuelto() === !!suelto) return;
-    if (rxConCosas()) return rxMal('Ya hay estibas de este producto. Termínalo o descártalo para cambiar entre caja y suelto.');
+  const rxModoAct = () => rx.tipo === 'PESO' ? 'PESO' : rxSuelto() ? 'SUELTO' : 'CAJA';
+  function rxModo(m) {
+    if (m === true) m = 'SUELTO'; else if (m === false) m = 'CAJA';
+    if (!rx || !rx.codigo || rxModoAct() === m) return;
+    if (rxConCosas()) return rxMal('Ya hay estibas de este producto. Termínalo o descártalo para cambiar cómo viene.');
     const guardo = { lote: rx.lote, venc: rx.venc, copias: rx.copias, novedad: rx.novedad };
-    rx = Object.assign(rxPara(rx.codigo, !!suelto), guardo);
-    rxRecordar('rxSuelto', rx.codigo, !!suelto);
-    guardarRx(); rxPintar(); rxFocoCant();
+    rx = Object.assign(rxPara(rx.codigo, m), guardo);
+    const mem = rxMem('rxModo'); mem[rx.codigo] = m; guardarLS('rxModo', mem);
+    rxRecordar('rxSuelto', rx.codigo, false);
+    guardarRx(); rxPintar(); rxFocoProd();
   }
   // Sin lote: este producto no trae lote (queda recordado)
   function rxSinLote(si) {
@@ -17905,7 +17964,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     ev.preventDefault();
     const v = inp.value.trim();
     if (rxEsLectura(v)) { inp.value = ''; return rxLeer(v); }
-    if (v && !/^\d{2}\/\d{2}\/\d{4}$/.test(v)) rxVence(inp);   // si ya tiene el formato, ya se leyó
+    if (v) rxVence(inp);
     if (!rx.venc) return;
     if (!rx.lote) { const x = $('rxLote'); if (x) x.focus(); return; }
     rxSeguir();
@@ -17949,6 +18008,21 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
   // En el campo de vencimiento se muestra 15/05/2027 (así, si se vuelve a leer, da la misma fecha)
   const rxFechaTxt = iso => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '';
+  // Mientras se escribe la fecha van saliendo los slash: 15 → 15/ → 15/05/ → 15/05/27.
+  // Si llega algo que no es una fecha (una lectura del escáner con letras o más de 8 números) se deja como llegó.
+  function rxFechaMask(inp, ev) {
+    const v = inp.value;
+    if (!/^[\d/]*$/.test(v)) return;
+    const d = v.replace(/\D/g, '');
+    if (d.length > 8) { inp.value = d; return; }
+    const borra = !!(ev && /^delete/.test(ev.inputType || ''));
+    let t = d.slice(0, 2);
+    if (d.length > 2 || (!borra && d.length === 2)) t += '/';
+    if (d.length > 2) t += d.slice(2, 4);
+    if (d.length > 4 || (!borra && d.length === 4)) t += '/';
+    if (d.length > 4) t += d.slice(4);
+    if (t !== v) inp.value = t;
+  }
   // Fecha escrita rápido: 150527 → 2027-05-15 (también 15/05/2027 o 15-05-27)
   function rxVence(inp) {
     const v = String(inp.value || '').replace(/\D/g, '');
@@ -18066,6 +18140,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     rx.pend = null;
     rx.ult = l.gs1 ? { gs1: true, lote: l.lote, venc: l.venc, kg: l.kg, libras: l.libras } : null;
     if (l.gs1) { if (l.lote) rx.lote = l.lote; if (l.venc) rx.venc = l.venc; }
+    if (l.manual && rxImpAgr()) {
+      e.cerrada = true; rx.act = -1;
+      guardarRx(); pitido(); rxPintar();
+      rxImprimir(rx.estibas.indexOf(e), true);
+      if (rxSuelto()) setTimeout(rxFocoCant, 0); else { const s = $('rxScan'); if (s) s.focus(); }
+      return;
+    }
     guardarRx(); pitido(); rxPintar();
     if (l.manual && rxSuelto()) setTimeout(rxFocoCant, 0);
     rxMsg(`${nueva && rx.estibas.length > 1 ? '<b>Estiba nueva.</b> ' : ''}Estiba ${e.n}: ${c ? `+${rxN(c)} ${rxSuelto() ? 'und' : 'cj'}` : ''}${kg ? `${c ? ' · ' : ''}+${rxN(kg)} kg` : ''}${loteNuevo ? ` · <b>esta estiba ya tiene ${e.lotes.length} lotes${rxVencs(e).length > 1 ? ` y ${rxVencs(e).length} vencimientos` : ''}</b>` : ''}${e.etq ? ' · <b>el rótulo cambió: reimprímelo</b>' : ''}`, 'bien');
@@ -18104,9 +18185,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const e = rx.act >= 0 ? rx.estibas[rx.act] : null;
     if (!e || e.cerrada) return rxMsg('La próxima lectura empieza una estiba nueva.', 'bien');
     e.cerrada = true; rx.act = -1; guardarRx(); rxPintar();
-    rxMsg(`Estiba ${e.n} cerrada. Lo siguiente que escanees va en una estiba nueva.`, 'bien');
-    if (!e.etq) rxImprimir(rx.estibas.indexOf(e));
-    else { const s = $('rxScan'); if (s) s.focus(); }
+    rxMsg(`Estiba ${e.n} cerrada${e.etq ? '' : ' sin imprimir: imprímela con «Imprimir» cuando quieras o quítala con ✕'}. Lo siguiente va en una estiba nueva.`, 'bien');
+    const s = $('rxScan'); if (s) s.focus();
   }
   // Tocar una estiba: vuelve a ser la actual (para seguir llenándola)
   function rxSeguirEstiba(i) {
@@ -18117,10 +18197,14 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const s = $('rxScan'); if (s) s.focus();
   }
   function rxQuitarEstiba(i) {
-    const e = rx.estibas[i]; if (!e || e.etq) return;
+    const e = rx.estibas[i]; if (!e) return;
+    if (e.etq && rx.quitarEtq !== e.etq) { rx.quitarEtq = e.etq; return rxMal(`Toca ✕ otra vez para quitar la estiba ${e.n} (${rxQtyTxt(e)}). Su rótulo ${esc(e.etq)} se anula.`); }
+    rx.quitarEtq = null;
+    if (e.etq) llamar('bdAnularEtiqueta', { etiquetaId: e.etq, motivo: 'Recibo: se quitó la estiba', usuario: ses.nombre }).catch(() => {});
     rx.estibas.splice(i, 1); rx.estibas.forEach((x, k) => (x.n = k + 1));
     rx.act = rx.act === i ? -1 : rx.act > i ? rx.act - 1 : rx.act;
     guardarRx(); rxPintar();
+    rxMsg(`Se quitó la estiba ${e.n}${e.etq ? ` y su rótulo ${esc(e.etq)} quedó anulado` : ''}.`, 'bien');
   }
   function rxDescartar() {
     if (rxConCosas() && !rx.confirmar) { rx.confirmar = true; return rxMal('Toca «Descartar» otra vez para borrar lo que llevas de este producto (no se ha guardado).'); }
@@ -18243,14 +18327,15 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     guardarRx(); cerrarModal();
     const f = rxPedirVenc.luego; rxPedirVenc.luego = null; if (f) f();
   }
-  async function rxImprimir(i) {
+  async function rxImprimir(i, alAgregar) {
     const e = rx.estibas[i]; if (!e || !(e.cajas > 0 || e.kg > 0)) return;
-    if (rxVencs(e).length > 1 && !rxVencRot(e)) return rxPedirVenc([e], () => rxImprimir(i));
+    if (rxVencs(e).length > 1 && !rxVencRot(e)) return rxPedirVenc([e], () => rxImprimir(i, alAgregar));
     try {
       const r = await rxRotulo(e);
       rxPintar();
       imprimirRotulo([r], Math.max(1, rx.copias || 1), leerLS('rtTam') === '10x15' ? '10x15' : 'carta');
-      rxMsg(`Rótulo ${esc(r.id)} de la estiba ${e.n} enviado a imprimir (${rx.copias || 1} copia${(rx.copias || 1) === 1 ? '' : 's'}).`, 'bien');
+      if (alAgregar && rxSuelto()) rxFocoCant();
+      rxMsg(`Estiba ${e.n}: ${rxQtyTxt(e)}. Rótulo ${esc(r.id)} enviado a imprimir (${rx.copias || 1} copia${(rx.copias || 1) === 1 ? '' : 's'}).${alAgregar ? ' Lo siguiente va en una estiba nueva.' : ''}`, 'bien');
     } catch (err) { rxMal(rxSinSenal(err) ? 'Sin señal: el rótulo no se puede crear ahora. Sigue contando y toca «Terminé este producto»: queda guardado en el equipo y los rótulos se imprimen cuando vuelva la señal.' : esc(err.message)); }
   }
 
