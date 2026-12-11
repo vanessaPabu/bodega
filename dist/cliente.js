@@ -12127,6 +12127,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // abajo, pequeños y a la misma altura, el código Nutresa y el responsable
   // Con el recuadro de ESTIBA al lado, el número grande se achica un poco si el código es largo (no se tapan)
   const rtTamNum = c => { const l = String(c || '').length; return l <= 5 ? 16 : l === 6 ? 14.5 : l === 7 ? 12.5 : 11; };
+  // Cajas, embalaje y total: grandes para leerlos desde el piso; si el número es largo se achica para que quepa en su casilla
+  const rtTamCant = v => { const l = String(v).length; return l <= 4 ? 8.4 : l === 5 ? 7 : l === 6 ? 5.9 : 5; };
+  // Nombre largo: letra más pequeña para que no se coma las cantidades ni el pie
+  const rtTamNom = t => { const l = String(t || '').length; return l <= 34 ? 3.4 : l <= 48 ? 2.8 : l <= 64 ? 2.3 : 1.9; };
   // n: número de estiba cuando se imprimen varias copias del mismo rótulo (ESTIBA 1, ESTIBA 2…)
   function rotuloHtml(e, n) {
     const peso = e.tipo === 'PESO';
@@ -12134,11 +12138,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       <div class="rt2-cab"><span class="rt2-emp">${esc(ini.empresa || '')}</span>
         ${n ? `<div class="rt2-numfila"><div class="rt2-num" style="font-size:${rtTamNum(e.codigo)}em">${esc(e.codigo)}</div><span class="rt2-est"><small>ESTIBA</small><b>${n}</b></span></div>`
           : `<div class="rt2-num">${esc(e.codigo)}</div>`}<svg class="rt2-cb" data-cb="${esc(e.id)}"></svg></div>
-      <div class="rt2-nombre">${esc(e.producto)}</div>
+      <div class="rt2-nombre" style="font-size:${rtTamNom(e.producto)}em">${esc(e.producto)}</div>
       <div class="rt2-fila rt2-3">
-        <div class="rt2-celda"><span class="rt2-tit">CAJAS</span><span class="rt2-cant">${e.cajas}</span></div>
-        <div class="rt2-celda"><span class="rt2-tit">EMBALAJE</span><span class="rt2-cant">${peso ? +Number(e.pesoCava || e.embalaje).toFixed(2) : e.embalaje}</span></div>
-        <div class="rt2-celda"><span class="rt2-tit">TOTAL</span><span class="rt2-cant">${peso ? +Number(e.total).toFixed(2) : e.total}</span></div>
+        ${[['CAJAS', e.cajas], ['EMBALAJE', peso ? +Number(e.pesoCava || e.embalaje).toFixed(2) : e.embalaje], ['TOTAL', peso ? +Number(e.total).toFixed(2) : e.total]]
+          .map(([t, v]) => `<div class="rt2-celda"><span class="rt2-tit">${t}</span><span class="rt2-cant" style="--tc:${rtTamCant(v)}">${v}</span></div>`).join('')}
       </div>
       <div class="rt2-fila rt2-fechas">
         <div class="rt2-celda"><span class="rt2-tit rt2-tit-g">FECHA DE VENCIMIENTO</span><span class="rt2-venc">${fCorta(e.vencimiento)}</span></div>
@@ -14061,7 +14064,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       <div class="fila wrap-f gap8">
         <button class="btn btn-sec" onclick="pedirNivel()">+ Agregar nivel</button>
         ${niveles.length ? `<button class="btn btn-sec" onclick="quitarNivel()">− Quitar nivel de arriba</button>` : ''}
-        <button class="btn btn-sec" onclick="abrirRackModal('${esc(r.id)}')">Niveles de toda la fila</button>
+        <button class="btn btn-sec" onclick="abrirRackModal('${esc(r.id)}')">Niveles de varias posiciones</button>
+        <button class="btn btn-sec" onclick="abrirRackModal('${esc(r.id)}', 'lados')">Espacios que se usan</button>
         ${vacia ? `<button class="btn btn-sal" onclick="desactivarPos()">Quitar esta posición</button>` : ''}
       </div>
       ${bloqueoHtml(esps)}
@@ -14197,43 +14201,82 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     accion('bdPosicionActiva', d, 'Posición quitada');
   }
 
-  // Niveles de toda la fila (o de una posición): queda exactamente con los niveles que se elijan
-  let rn = null;   // { rackId, niv, pk, donde }
-  function abrirRackModal(rackId) {
+  // Niveles y espacios de una fila: se escogen una, varias o todas las posiciones y se aplica a todas de una vez.
+  // «Niveles»: cada posición escogida queda exactamente con esos niveles.
+  // «Espacios que se usan»: en doble fondo (A-B-C-D) o A-B, los lados que no se usan quedan bloqueados en las posiciones
+  // y niveles escogidos (no se borra nada; al volver a marcarlos se desbloquean).
+  const RN_MOTIVO = 'No se usa (configuración de la fila)';
+  let rn = null;   // { rackId, niv, pk, pos: [posiciones escogidas], modo: 'niv' | 'lados', usa: [lados], nivL: [niveles], cuenta }
+  function rnPosiciones(r) { const ps = []; for (let p = 1; p <= r.posiciones; p++) if (!r.omitidas.includes(p)) ps.push(p); return ps; }
+  function abrirRackModal(rackId, modo) {
     if (sinPermiso('estructura')) return;
     const r = sede.rackPorId[rackId];
+    if (!r) return toast('Guarda primero la fila para configurar sus niveles.', 'error');
     // Lo más común hoy en la fila
     const cuenta = {};
-    for (let p = 1; p <= r.posiciones; p++) {
-      if (r.omitidas.includes(p)) continue;
+    rnPosiciones(r).forEach(p => {
       const ns = [...new Set(espaciosDe(r.id, p).map(e => e.nivel))];
       const k = `${ns.filter(n => n > 0).length}|${ns.includes(0) ? 1 : 0}`;
       cuenta[k] = (cuenta[k] || 0) + 1;
-    }
+    });
     const comun = (Object.entries(cuenta).sort((a, b) => b[1] - a[1])[0] || ['4|1'])[0].split('|').map(Number);
-    rn = { rackId, niv: comun[0] || 4, pk: comun[1] === 1 || !Object.keys(cuenta).length, donde: posSel && posSel.rackId === rackId ? 'fila' : 'fila', cuenta };
+    rn = { rackId, niv: comun[0] || 4, pk: comun[1] === 1 || !Object.keys(cuenta).length, pos: rnPosiciones(r), modo: modo || 'niv', usa: null, nivL: [], cuenta };
     pintarRackModal();
   }
+  // Espacios de las posiciones escogidas (en los niveles escogidos, para la pestaña de espacios)
+  function rnEspacios(r) {
+    const out = [];
+    rn.pos.forEach(p => espaciosDe(r.id, p).forEach(e => { if (!rn.nivL.length || rn.nivL.includes(e.nivel)) out.push(e); }));
+    return out;
+  }
+  // Un lado «se usa» si en lo escogido no está todo bloqueado por no usarse
+  function rnUsaInicial(r) {
+    const esps = rnEspacios(r);
+    return r.lados.filter(l => { const de = esps.filter(e => e.lado === l); return !de.length || de.some(e => sede.bloqueos[e.id] !== RN_MOTIVO); });
+  }
+  // Lado bloqueado por no usarse solo en algunas de las posiciones escogidas
+  function rnParcial(r, l) { const de = rnEspacios(r).filter(e => e.lado === l); return de.some(e => sede.bloqueos[e.id] === RN_MOTIVO) && de.some(e => sede.bloqueos[e.id] !== RN_MOTIVO); }
   function rnCalculo() {
     const r = sede.rackPorId[rn.rackId];
     const lista = (rn.pk ? [0] : []).concat(Array.from({ length: rn.niv }, (_, i) => i + 2));
-    const ps = [];
-    for (let p = 1; p <= r.posiciones; p++) if (!r.omitidas.includes(p) && (rn.donde === 'fila' || (posSel && p === posSel.posicion))) ps.push(p);
     let agrega = 0; const quita = [], llenos = [];
-    ps.forEach(p => {
+    rn.pos.forEach(p => {
       const esps = espaciosDe(r.id, p);
       lista.forEach(n => r.lados.forEach(l => { if (!esps.some(e => e.nivel === n && e.lado === l)) agrega++; }));
       esps.filter(e => !lista.includes(e.nivel) || !r.lados.includes(e.lado)).forEach(e => { quita.push(e); if (lineasDe(e.id).length) llenos.push(e); });
     });
-    return { ps, agrega, quita, llenos };
+    return { ps: rn.pos, agrega, quita, llenos };
   }
+  function rnLadosCalculo() {
+    const r = sede.rackPorId[rn.rackId], esps = rnEspacios(r);
+    const bloquea = esps.filter(e => !rn.usa.includes(e.lado) && !sede.bloqueos[e.id]);
+    const libera = esps.filter(e => rn.usa.includes(e.lado) && sede.bloqueos[e.id] === RN_MOTIVO);
+    const llenos = bloquea.filter(e => lineasDe(e.id).length);
+    return { bloquea, libera, llenos };
+  }
+  // Posiciones como cuadritos: se marcan una, varias o todas
+  function rnPosHtml(r) {
+    const todas = rnPosiciones(r);
+    const nivTxt = p => { const es = espaciosDe(r.id, p); const n = new Set(es.filter(e => e.nivel > 0).map(e => e.nivel)).size; return es.length ? `${n}${es.some(e => e.nivel === 0) ? '+P' : ''}` : '—'; };
+    return `<div class="fila-sb wrap-f gap8 mt12"><span class="lbl">Posiciones (${rn.pos.length} de ${todas.length})</span>
+        <span class="fila gap8"><button type="button" class="btn btn-sec btn-mini" onclick="rnPosTodas(true)">Todas</button><button type="button" class="btn btn-sec btn-mini" onclick="rnPosTodas(false)">Ninguna</button></span></div>
+      <div class="rn-pos" role="group" aria-label="Posiciones">${todas.map(p => `<label class="rn-p ${rn.pos.includes(p) ? 'on' : ''}" title="Posición ${p}: ${nivTxt(p)} niveles hoy">
+        <input type="checkbox" ${rn.pos.includes(p) ? 'checked' : ''} onchange="rnPos(${p}, this.checked)"><b>${p}</b><small>${nivTxt(p)}</small></label>`).join('')}</div>
+      <span class="muted small">Debajo de cada número: niveles que tiene hoy (+P = con picking).</span>`;
+  }
+  function rnPos(p, si) { rn.pos = rn.pos.filter(x => x !== p); if (si) rn.pos.push(p); rn.pos.sort((a, b) => a - b); if (rn.modo === 'lados') rn.usa = null; pintarRackModal(); }
+  function rnPosTodas(si) { rn.pos = si ? rnPosiciones(sede.rackPorId[rn.rackId]) : []; if (rn.modo === 'lados') rn.usa = null; pintarRackModal(); }
+  function rnLado(l, si) { rn.usa = rn.usa.filter(x => x !== l); if (si) rn.usa.push(l); pintarRackModal(); }
+  function rnNivL(n, si) { rn.nivL = rn.nivL.filter(x => x !== n); if (si) rn.nivL.push(n); rn.usa = null; pintarRackModal(); }
   function pintarRackModal() {
-    const r = sede.rackPorId[rn.rackId], k = rnCalculo();
+    const r = sede.rackPorId[rn.rackId];
+    const caja = $('caja'), scroll = caja && !$('modal').hidden ? caja.scrollTop : 0;
     const hoy = Object.entries(rn.cuenta).sort((a, b) => b[1] - a[1]).map(([x, n]) => { const [nv, pk] = x.split('|').map(Number);
-      return `${n} ${n === 1 ? 'posición' : 'posiciones'} con ${nv ? nv + ' nivel' + (nv === 1 ? '' : 'es') : 'sin niveles'}${pk ? ' + picking' : ''}`; }).join(' · ') || 'Sin niveles';
-    abrirModal(`<div class="fila-sb"><span class="h2">Niveles de ${esc(r.nombre)}</span>${btnCerrar()}</div>
-      <span class="muted small mt8">Hoy: ${hoy}. ${r.fondo === 'D' ? 'Doble fondo (A-B-C-D).' : 'Sin doble fondo (A-B).'}</span>
-      <span class="lbl mt12">¿Cuántos niveles? (sin contar el picking)</span>
+      return `${n} ${n === 1 ? 'posición' : 'posiciones'} ${nv ? 'con ' + nv + ' nivel' + (nv === 1 ? '' : 'es') : 'sin niveles'}${pk ? ' + picking' : ''}`; }).join(' · ') || 'Sin niveles';
+    let cuerpo;
+    if (rn.modo === 'niv') {
+      const k = rnCalculo();
+      cuerpo = `<span class="lbl mt12">¿Cuántos niveles? (sin contar el picking)</span>
       <div class="fila gap8">
         <button class="btn btn-sec" style="min-width:56px;font-size:20px" onclick="rn.niv=Math.max(0, rn.niv-1); pintarRackModal()" aria-label="Menos niveles">−</button>
         <input class="campo centro" type="number" min="0" max="20" value="${rn.niv}" style="font-size:20px;font-weight:700;max-width:110px" onchange="rn.niv=Math.max(0, Math.min(20, Math.floor(Number(this.value)) || 0)); pintarRackModal()" aria-label="Niveles">
@@ -14241,22 +14284,55 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       </div>
       <span class="muted small">El picking es el nivel 1; los demás van del 2 hacia arriba${rn.niv ? ` (del 2 al ${rn.niv + 1})` : ''}.</span>
       <label class="fila gap8 mt8"><input type="checkbox" ${rn.pk ? 'checked' : ''} onchange="rn.pk=this.checked; pintarRackModal()"> Tiene picking abajo</label>
-      ${posSel && posSel.rackId === rn.rackId ? `<span class="lbl mt12">¿Dónde?</span>
-        <div class="seg seg-c"><button class="${rn.donde === 'fila' ? 'on' : ''}" onclick="rn.donde='fila'; pintarRackModal()">Toda la fila</button><button class="${rn.donde === 'pos' ? 'on' : ''}" onclick="rn.donde='pos'; pintarRackModal()">Solo la posición ${posSel.posicion}</button></div>` : ''}
+      ${rnPosHtml(r)}
       <div class="info mt12"><span class="small">${k.ps.length} ${k.ps.length === 1 ? 'posición' : 'posiciones'}: se agregan <b>${k.agrega}</b> espacios y se quitan <b>${k.quita.length}</b>.</span>
         ${k.llenos.length ? `<span class="small txt-rojo">No se puede quitar: ${k.llenos.slice(0, 5).map(e => esc(cu(e.id))).join(', ')}${k.llenos.length > 5 ? ` y ${k.llenos.length - 5} más` : ''} tiene${k.llenos.length === 1 ? '' : 'n'} producto. Sácalo primero o deja más niveles.</span>` : ''}</div>
       <p id="fErr" class="error" hidden></p>
       <div class="dos mt16">
         <button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button>
-        <button class="btn btn-pri btn-xl" ${k.llenos.length || (!k.agrega && !k.quita.length) || (!rn.niv && !rn.pk) ? 'disabled' : ''} onclick="guardarRackNiveles(this)">${!k.agrega && !k.quita.length ? 'Ya está así' : 'Aplicar'}</button>
-      </div>`);
+        <button class="btn btn-pri btn-xl" ${!k.ps.length || k.llenos.length || (!k.agrega && !k.quita.length) || (!rn.niv && !rn.pk) ? 'disabled' : ''} onclick="guardarRackNiveles(this)">${k.ps.length && !k.agrega && !k.quita.length ? 'Ya está así' : 'Aplicar'}</button>
+      </div>`;
+    } else {
+      if (!rn.usa) rn.usa = rnUsaInicial(r);
+      const niveles = [...new Set([].concat(...rn.pos.map(p => espaciosDe(r.id, p).map(e => e.nivel))))].sort((a, b) => a - b);
+      rn.nivL = rn.nivL.filter(n => niveles.includes(n));
+      const k = rnLadosCalculo();
+      cuerpo = `<span class="lbl mt12 fila gap8">Lados que se usan ${ayudaHtml('Desmarca los lados que no se usan (por ejemplo, en doble fondo usar solo A y C). Esos espacios quedan bloqueados: nadie puede poner producto ahí y en el plano salen bloqueados. No se borra nada; si los vuelves a marcar, se desbloquean.')}</span>
+      <div class="rn-lados">${r.lados.map(l => `<label class="rn-p rn-l ${rn.usa.includes(l) ? 'on' : ''}"><input type="checkbox" ${rn.usa.includes(l) ? 'checked' : ''} onchange="rnLado('${l}', this.checked)"><b>${l}</b><small>${!rn.usa.includes(l) ? 'No se usa' : rnParcial(r, l) ? 'Se usa en parte' : 'Se usa'}</small></label>`).join('')}</div>
+      ${niveles.length ? `<span class="lbl mt12">¿En qué niveles? <span class="muted small">(${rn.nivL.length ? rn.nivL.length + ' escogido' + (rn.nivL.length === 1 ? '' : 's') : 'todos'})</span></span>
+      <div class="rn-pos rn-niv">${niveles.map(n => `<label class="rn-p ${rn.nivL.includes(n) ? 'on' : ''}"><input type="checkbox" ${rn.nivL.includes(n) ? 'checked' : ''} onchange="rnNivL(${n}, this.checked)"><b>${n === 0 ? 'PK' : pad2(n)}</b></label>`).join('')}</div>
+      <span class="muted small">Si no marcas ninguno, aplica a todos los niveles.</span>` : ''}
+      ${rnPosHtml(r)}
+      <div class="info mt12"><span class="small">Se bloquean <b>${k.bloquea.length}</b> espacios y se desbloquean <b>${k.libera.length}</b>.</span>
+        ${k.llenos.length ? `<span class="small txt-rojo">No se puede bloquear: ${k.llenos.slice(0, 5).map(e => esc(cu(e.id))).join(', ')}${k.llenos.length > 5 ? ` y ${k.llenos.length - 5} más` : ''} tiene${k.llenos.length === 1 ? '' : 'n'} producto. Sácalo primero.</span>` : ''}</div>
+      <p id="fErr" class="error" hidden></p>
+      <div class="dos mt16">
+        <button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button>
+        <button class="btn btn-pri btn-xl" ${k.llenos.length || (!k.bloquea.length && !k.libera.length) ? 'disabled' : ''} onclick="guardarRackLados(this)">${!k.bloquea.length && !k.libera.length ? 'Ya está así' : 'Aplicar'}</button>
+      </div>`;
+    }
+    abrirModal(`<div class="fila-sb"><span class="h2">${esc(r.nombre)}</span>${btnCerrar()}</div>
+      <span class="muted small mt8">Hoy: ${hoy}. ${r.fondo === 'D' ? 'Doble fondo (A-B-C-D).' : 'Sin doble fondo (A-B).'}</span>
+      <div class="seg mt12"><button class="${rn.modo === 'niv' ? 'on' : ''}" onclick="rn.modo='niv'; pintarRackModal()">Niveles</button><button class="${rn.modo === 'lados' ? 'on' : ''}" onclick="rn.modo='lados'; rn.usa=null; pintarRackModal()">Espacios que se usan</button></div>
+      ${cuerpo}`);
+    if (scroll && $('caja')) $('caja').scrollTop = scroll;
   }
   function guardarRackNiveles(boton) {
-    const r = sede.rackPorId[rn.rackId];
-    accion('bdAjustarNiveles', {
-      sedeId: ses.sedeId, rackId: r.id, niveles: rn.niv, picking: rn.pk,
-      posiciones: rn.donde === 'pos' && posSel ? [posSel.posicion] : []
-    }, rn.donde === 'pos' ? 'Niveles de la posición listos' : `Niveles de ${r.nombre} listos`, boton);
+    const r = sede.rackPorId[rn.rackId], todas = rnPosiciones(r).length === rn.pos.length;
+    accion('bdAjustarNiveles', { sedeId: ses.sedeId, rackId: r.id, niveles: rn.niv, picking: rn.pk, posiciones: rn.pos.slice() },
+      todas ? `Niveles de ${r.nombre} listos` : `Niveles listos en ${rn.pos.length} posición${rn.pos.length === 1 ? '' : 'es'}`, boton);
+  }
+  function guardarRackLados(boton) {
+    const k = rnLadosCalculo();
+    const msg = `Listo: ${k.bloquea.length} bloqueado${k.bloquea.length === 1 ? '' : 's'}, ${k.libera.length} desbloqueado${k.libera.length === 1 ? '' : 's'}`;
+    if (k.bloquea.length && k.libera.length) {
+      boton.disabled = true; boton.textContent = 'Guardando…';
+      return llamar('bdBloquearEspacios', { sedeId: ses.sedeId, ids: k.bloquea.map(e => e.id), motivo: RN_MOTIVO })
+        .then(d => { setSede(d); accion('bdBloquearEspacios', { sedeId: ses.sedeId, ids: k.libera.map(e => e.id), motivo: null }, msg); })
+        .catch(e => { boton.disabled = false; boton.textContent = 'Aplicar'; errForm(e.message); });
+    }
+    if (k.bloquea.length) return accion('bdBloquearEspacios', { sedeId: ses.sedeId, ids: k.bloquea.map(e => e.id), motivo: RN_MOTIVO }, msg, boton);
+    return accion('bdBloquearEspacios', { sedeId: ses.sedeId, ids: k.libera.map(e => e.id), motivo: null }, msg, boton);
   }/* ================= Configuración (jefe) ================= */
   const puedeErrores = () => puede('superadmin') || puede('ver_errores');
   function vistaConfig() {
@@ -14912,7 +14988,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         <button class="btn btn-pri mt12" onclick="ed.fondoModo = false; pintarApp()">Listo, seguir dibujando</button>`;
     }
     if (!s) {
-      return `<span class="h3">Nada escogido ${ayudaHtml('Cómo armar el plano: 1) Fondo (si tienes la imagen del plano) para calcar encima. 2) Zona: arrastra para hacer el recuadro de cada zona. 3) Fila: traza la fila de punta a punta dentro de su zona y dile cuántas posiciones y niveles tiene; si las demás son iguales, usa «Crear filas iguales». 4) Pared: traza paredes o separaciones. 5) Pasillo: arrastra sobre el pasillo y escoge sus filas. 6) Con Mover arrastras cualquier cosa, también el nombre de la zona. 7) Toca «Guardar cambios»: mientras no guardes, los demás ven el plano de antes. Atajos: Ctrl+Z deshacer · Ctrl+Y rehacer · Ctrl+D duplicar · Ctrl+C / Ctrl+V copiar y pegar · Supr borrar · flechas mover poquito · Esc soltar · 1–5 herramientas · Ctrl + rueda acercar o alejar.')}</span>
+      return `<span class="h3">Nada escogido ${ayudaHtml('Cómo armar el plano: 1) Fondo (si tienes la imagen del plano) para calcar encima. 2) Zona: arrastra para hacer el recuadro de cada zona. 3) Fila: traza la fila de punta a punta dentro de su zona y dile cuántas posiciones y niveles tiene; si las demás son iguales, escógela y usa Ctrl+D para duplicarla. 4) Pared: traza paredes o separaciones. 5) Pasillo: arrastra sobre el pasillo y escoge sus filas. 6) Con Mover arrastras cualquier cosa, también el nombre de la zona. 7) Toca «Guardar cambios»: mientras no guardes, los demás ven el plano de antes. Atajos: Ctrl+Z deshacer · Ctrl+Y rehacer · Ctrl+D duplicar · Ctrl+C / Ctrl+V copiar y pegar · Supr borrar · flechas mover poquito · Esc soltar · 1–5 herramientas · Ctrl + rueda acercar o alejar.')}</span>
         <span class="muted small">Toca una zona, fila, pared o pasillo para ver y cambiar sus datos. Para dibujar algo nuevo, escoge la herramienta arriba.</span>
         <span class="muted small">Si un espacio no se puede usar (por ejemplo, un aire acondicionado), después de guardar tócalo en el plano y bloquéalo.</span>`;
     }
@@ -14956,7 +15032,10 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           <div class="seg"><button class="${r.picking ? 'on' : ''}" onclick="edFila('picking', true, true)">Sí, tiene picking</button><button class="${r.picking ? '' : 'on'}" onclick="edFila('picking', false, true)">No tiene picking</button></div>
           <span id="edRNivTxt" class="small">${edNivelesTxt(r)}</span>
           <span class="muted small">Se crean así en todas las posiciones al guardar. Después cambias una posición puntual tocándola en el plano.</span>`
-          : '<span class="muted small mt8">Los niveles de cada posición se cambian en el plano, tocando la posición.</span>'}
+          : `<span class="lbl mt12 fila gap8">Niveles y espacios ${ayudaHtml('Cambia los niveles de una, varias o todas las posiciones de esta fila de una vez, y escoge qué lados se usan (por ejemplo, en doble fondo solo A y C). Se aplica de inmediato, con la fila como está guardada.')}</span>
+          ${sede.rackPorId[r.id] ? `<span class="small">Hoy: ${resumenNiveles(sede.rackPorId[r.id])}</span>` : ''}
+          ${sede.rackPorId[r.id] ? `<div class="fila gap8 wrap-f"><button class="btn btn-sec" onclick="abrirRackModal('${esc(r.id)}')">Niveles</button><button class="btn btn-sec" onclick="abrirRackModal('${esc(r.id)}', 'lados')">Espacios que se usan</button></div>
+          ${ed.cambios ? '<span class="muted small">Se usa la fila como está guardada; los cambios del dibujo se guardan aparte con «Guardar cambios».</span>' : ''}` : '<span class="muted small">Guarda los cambios para configurar sus niveles.</span>'}`}
         <label class="lbl" for="edRPas">Pasillo</label>
         <select id="edRPas" class="campo" onchange="edFilaPasillo(this.value)">
           <option value="">Sin pasillo</option>
@@ -14964,13 +15043,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         </select>
         ${ed.pasillos.length ? '' : '<span class="muted small">Para crear un pasillo usa «+ Pasillo» arriba.</span>'}
         <span class="muted small mt8">Arrástrala para moverla${r.tramos ? '' : ' y usa el punto de la punta para alargarla o acortarla'}.</span>
-        <span class="lbl mt12 fila gap8">Hacer filas iguales ${ayudaHtml('Crea filas iguales a esta (mismas posiciones, tipo y dirección), una al lado de la otra. Así no tienes que dibujarlas una por una. Si no quedó bien, Ctrl+Z o «Deshacer».')}</span>
-        <div class="fila gap8 wrap-f"><input id="edCopN" class="campo" type="number" min="1" max="50" value="1" style="width:76px" aria-label="Cuántas copias"><span class="small">copias, con</span>
-          <input id="edCopSep" class="campo" type="number" min="0" step="5" value="40" style="width:76px" aria-label="Espacio entre filas"><span class="small">de espacio, hacia</span>
-          <select id="edCopDir" class="campo" style="width:auto" aria-label="Hacia dónde">${r.tramos || r.orientacion === 'V' ? '<option value="+">la derecha</option><option value="-">la izquierda</option>' : '<option value="+">abajo</option><option value="-">arriba</option>'}</select></div>
-        <button class="btn btn-sec" onclick="edCopiasFila()">Crear filas iguales</button>
-        <div class="fila gap8 wrap-f mt12"><button class="btn btn-sec" onclick="edDuplicar()" title="Ctrl+D">Duplicar fila</button>
-          <button class="btn btn-sal" onclick="edBorrarSel()">Borrar fila</button></div>`;
+        <div class="fila gap8 wrap-f mt12"><button class="btn btn-sal" onclick="edBorrarSel()">Borrar fila</button></div>`;
     }
     if (s.k === 'area') {
       const pt = edParte(s.id);
@@ -19368,6 +19441,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const id = px4[0] | (px4[1] << 8) | (px4[2] << 16);
     return id ? p3gl.picks[id] || null : null;
   }
+  
   // La posición bajo el mouse se pinta dorada
   function p3glHover(cel) {
     const id = cel ? p3gl.picks.indexOf(cel) : 0;
