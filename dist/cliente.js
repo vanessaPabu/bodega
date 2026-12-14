@@ -18106,12 +18106,15 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // Embalaje del rótulo (peso por caja): el que escogió la persona; si no, el primero que se ingresó
   const rxEmbOpciones = e => [...new Set((e.movs || []).filter(m => m.pcj).map(m => +(m.c || m.kg)))];   // cada valor una sola vez
   const rxEmb = e => (e.emb > 0 ? e.emb : rxEmbOpciones(e)[0] || '');
+  // El embalaje que se usó con cada producto queda recordado en este equipo: la próxima estiba del mismo producto sigue con ese
+  function rxEmbRecordar(cod, n) { if (!cod || !(n > 0)) return; const m = rxMem('rxEmb'); m[cod] = n; guardarLS('rxEmb', m); }
   function rxEmbCambiar(i, v) {
     const e = rx.estibas[i]; if (!e) return;
     const n = +num(v);
     if (!(n > 0)) { rxPintar(); return rxMal('Escribe el embalaje (mayor que 0).'); }
     if (n === rxEmb(e)) return;
     e.emb = n; if (e.etq) e.cambio = true;   // ya tenía rótulo: hay que reimprimirlo
+    rxEmbRecordar(rx.codigo, n);
     guardarRx(); rxPintar();
     rxMsg(`Estiba ${e.n}: embalaje ${rxN(n)}.${e.etq ? ' <b>Reimprime el rótulo.</b>' : ''}`, 'bien');
   }
@@ -18317,7 +18320,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
             <button class="btn btn-sec btn-mini" onclick="rxImprimir(${i})">${e.etq && !e.cambio ? 'Reimprimir' : 'Imprimir'}</button>
           <button class="icono icono-claro" aria-label="Quitar la estiba ${e.n}" title="Quitar la estiba" onclick="rxQuitarEstiba(${i})">${ICONOS.cerrar}</button></span>
           ${(e.movs || []).length ? `<details class="rx-movs" ${rx.verMovs === e.n ? 'open' : ''} ontoggle="rxVerMovs(${e.n}, this.open)"><summary>Ver lo cargado (${e.movs.length})</summary>
-            <ol class="rx-movs-l">${e.movs.map((m, k) => `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${suelto ? 'und' : 'cj'}` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
+            <ol class="rx-movs-l">${e.movs.map((m, k) => `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${m.pcj ? (m.gs1 ? 'kg' : '') : suelto ? 'und' : 'cj'}` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
               <button type="button" class="icono icono-claro rx-movs-x" aria-label="Quitar esta carga" title="Quitar" onclick="rxQuitarMov(${i}, ${k})">${ICONOS.cerrar}</button></li>`).join('')}</ol></details>` : ''}</div>` : '').join('')}</div>
       </div>` : ''}
       <details class="small"><summary>Novedad (opcional)</summary><input id="rxNov" class="campo mt4" placeholder="Ej. 2 cajas golpeadas" value="${esc(rx.novedad || '')}" oninput="rx.novedad=this.value; guardarRx()"></details>`;
@@ -18392,12 +18395,14 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     rxSeguir();
   }
   // Ya hay lote y vencimiento: si había una lectura esperando se suma; si no, al campo de la cantidad o al lector
+  // Suma todas las lecturas que esperaban el lote y el vencimiento (la primera y las que se escanearon mientras tanto)
+  function rxSoltarPend() {
+    const l = [rx.pend].concat(rx.pendMas || []).filter(Boolean);
+    rx.pend = null; rx.pendMas = [];
+    l.forEach(x => { if (!x.lote) x.lote = rx.lote; if (!x.venc) x.venc = rx.venc; rxSumar(x, x.forzado); });
+  }
   function rxSeguir() {
-    if (rx.pend && rx.lote && rx.venc) {
-      const l = rx.pend; rx.pend = null;
-      if (!l.lote) l.lote = rx.lote; if (!l.venc) l.venc = rx.venc;
-      return rxSumar(l, l.forzado);
-    }
+    if (rx.pend && rx.lote && rx.venc) return rxSoltarPend();
     if (rx.pend) { const x = $(!rx.lote ? 'rxLote' : 'rxVen'); if (x) x.focus(); return; }
     rxFocoCant();   // suelto: a la cantidad; en caja: al lector
   }
@@ -18496,17 +18501,24 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     // Solo lo del documento (factura, OC, traslado): si no está, no se deja cargar
     if (esDocLista() && !rcAct.items.some(i => i.codigo === p.id)) return rxMal(`<b>${esc(p.id)} · ${esc(p.nombre)}</b> no está en ${rcAct.documento === 'TRASLADO' ? 'este traslado' : rcAct.documento === 'FACTURA' ? 'esta factura' : 'esta OC'}. No se puede cargar.`);
     if (rx.codigo && rx.codigo !== p.id) {
-      // Otro producto mientras se carga uno: se avisa y se pregunta si va en la misma estiba o en otra
-      if (rxConCosas()) return rxOtroProducto(p, t);
-      rxMsg(`Cambiaste de producto: ahora <b>${esc(p.id)} · ${esc(p.nombre)}</b>.`, 'mal');
+      // Otro producto mientras se carga uno (o con una lectura esperando el lote): ¿cerrar el anterior?
+      if (rxConCosas() || rx.pend) return rxOtroProducto(p, t);
       rx = rxPara(p.id);
     } else if (!rx.codigo) rx = rxPara(p.id);
-    // La etiqueta trae el peso (kg o libras): el producto se carga por peso, cada etiqueta = 1 caja con su peso
+    // La etiqueta trae el peso (kg o libras): cada lectura es 1 caja con su peso y se va sumando.
+    // En «Caja / cava» se pasa solo a Suelto con «Peso por caja» (en Peso variable ya suma 1 caja + kg).
     if (g && g.kg != null && rx.tipo !== 'PESO') {
-      if (rxConCosas()) return rxMal(`Esta etiqueta trae el peso, pero <b>${esc(p.id)}</b> lo estás cargando por ${rxSuelto() ? 'unidades' : 'cajas'}. Termina o descarta lo que llevas y vuelve a escanear: se carga por peso.`);
-      const guardo = { lote: rx.lote, venc: rx.venc, copias: rx.copias, novedad: rx.novedad };
-      rx = Object.assign(rxPara(rx.codigo, 'PESO'), guardo);
-      const mem = rxMem('rxModo'); mem[rx.codigo] = 'PESO'; guardarLS('rxModo', mem);
+      if (!rxSuelto()) {
+        if (rxConCosas()) return rxMal(`Esta etiqueta trae el peso, pero <b>${esc(p.id)}</b> lo estás cargando por cajas. Termina o descarta lo que llevas y vuelve a escanear.`);
+        const guardo = { lote: rx.lote, venc: rx.venc, copias: rx.copias, novedad: rx.novedad };
+        rx = Object.assign(rxPara(rx.codigo, 'SUELTO'), guardo);
+        const mem = rxMem('rxModo'); mem[rx.codigo] = 'SUELTO'; guardarLS('rxModo', mem);
+      }
+      if (!rx.porCaja) {
+        if (rxConCosas()) return rxMal(`Esta etiqueta trae el peso: prende «Peso por caja» (termina o descarta lo que llevas) y vuelve a escanear.`);
+        rx.porCaja = true;
+      }
+      return rxSumar({ gs1: true, raw: t, lote: g.lote || rx.lote, venc: g.vence || rx.venc, cajas: g.kg, libras: g.libras, kgLeido: g.kg, serial: g.serial, porCaja: true });
     }
     if (g && rx.tipo === 'PESO' && g.kg == null) {   // etiqueta GS1 sin peso en un producto de peso variable: lote y vence sí, el peso a mano
       if (g.lote) rx.lote = g.lote; if (g.vence) rx.venc = g.vence;
@@ -18519,6 +18531,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       guardarRx(); rxPintar(); rxFocoProd();
       return rxMsg(`${esc(p.id)} · ${esc(p.nombre)}: escribe la cantidad y da Enter.`);
     }
+    // Peso variable suelto: la etiqueta con peso también es 1 caja más (peso por caja)
+    if (g && g.kg != null && rxSuelto()) { rx.porCaja = true; return rxSumar({ gs1: true, raw: t, lote: g.lote || rx.lote, venc: g.vence || rx.venc, kg: g.kg, libras: g.libras, kgLeido: g.kg, serial: g.serial, cajas: 0, porCaja: true }); }
     if (g) return rxSumar({ gs1: true, raw: t, lote: g.lote || rx.lote, venc: g.vence || rx.venc, kg: g.kg, libras: g.libras, serial: g.serial, cajas: rxSuelto() && g.cantidad > 0 ? g.cantidad : 1 });
     // Código normal: si es de peso variable, falta el peso; si no, suma 1 caja
     if (rx.tipo === 'PESO') { guardarRx(); rxPintar(); rxMsg(`${esc(p.id)} · ${esc(p.nombre)}: escribe los pesos y da Enter (o escanea la etiqueta GS1 de la caja).`); rxFocoProd(); return; }
@@ -18551,29 +18565,24 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   }
   // Suma una lectura a la estiba de su lote y vencimiento (la abierta de ese lote; si no hay, una nueva)
   function rxSumar(l, forzar) {
-    // Había una lectura esperando el lote y ya se escribió (sin dar Enter): se suma primero esa, para no perderla
-    if (rx.pend && rx.pend !== l && rx.lote && rx.venc) {
-      const pd = rx.pend; rx.pend = null;
-      if (!pd.lote) pd.lote = rx.lote; if (!pd.venc) pd.venc = rx.venc;
-      rxSumar(pd, pd.forzado);
-    }
+    // Había lecturas esperando el lote y ya se escribió (sin dar Enter): se suman primero esas, para no perderlas
+    if (rx.pend && rx.pend !== l && rx.lote && rx.venc) rxSoltarPend();
     // Sin lote o sin vencimiento no es un error: la lectura queda esperando y se va directo a escribirlo (al dar Enter se suma sola)
     if (!l.lote && rx.lote) l.lote = rx.lote;
     if (!l.venc && rx.venc) l.venc = rx.venc;
     if (!l.lote || !l.venc) {
       if (forzar) l.forzado = true;
       if (l.lote) rx.lote = l.lote; if (l.venc) rx.venc = l.venc;   // lo que sí trae la etiqueta queda escrito
-      rx.pend = l; guardarRx(); rxPintar();
-      rxMsg(`${l.kg ? `Leído: <b>${l.libras != null ? `${rxN(l.libras)} lb → ` : ''}${rxN(l.kg)} kg</b>. ` : ''}Escribe el ${!l.lote && !l.venc ? 'lote y el vencimiento' : !l.lote ? 'lote' : 'vencimiento'} y da Enter. Se pide una sola vez: lo que escanees después se suma solo.`);
+      // Si ya había una esperando, esta también espera (no se pierde ninguna)
+      if (rx.pend && rx.pend !== l) (rx.pendMas || (rx.pendMas = [])).push(l); else rx.pend = l;
+      guardarRx(); rxPintar();
+      const esperan = 1 + (rx.pendMas || []).length, kgL = l.kgLeido != null ? l.kgLeido : l.kg;
+      rxMsg(`${kgL ? `Leído: <b>${l.libras != null ? `${rxN(l.libras)} lb → ` : ''}${rxN(kgL)} kg</b>. ` : ''}${esperan > 1 ? `<b>${esperan} lecturas esperando.</b> ` : ''}Escribe el ${!l.lote && !l.venc ? 'lote y el vencimiento' : !l.lote ? 'lote' : 'vencimiento'} y da Enter. Se pide una sola vez: lo que escanees después se suma solo.`, 'mal');
       const x = $(!l.lote ? 'rxLote' : 'rxVen'); if (x) { x.focus(); if (x.select) x.select(); }
       return;
     }
-    // La misma etiqueta dos veces: con serial es la misma caja; sin serial se pregunta
-    if (l.raw && l.gs1) {
-      const ya = rx.estibas.some(e => (e.lecturas || []).indexOf(l.raw) >= 0);
-      if (ya && l.serial) return rxMal('Esa caja ya se leyó (mismo serial). No se sumó otra vez.');
-      if (ya && !forzar) { rx.dup = l; return rxMsg(`Esta etiqueta ya se leyó. ¿Es otra caja con el mismo peso? <button class="btn btn-sec btn-mini" onclick="rxSumar(rx.dup, true); rx.dup=null">Sí, sumarla</button>`, 'mal'); }
-    }
+    // La misma etiqueta otra vez: se suma igual (cada lectura es una caja); solo se avisa
+    if (l.raw && l.gs1) l.repetida = rx.estibas.some(e => (e.lecturas || []).indexOf(l.raw) >= 0);
     let e = rx.act >= 0 && rx.estibas[rx.act] && !rx.estibas[rx.act].cerrada ? rx.estibas[rx.act] : null;
     const nueva = !e;
     if (!e) { e = { n: rx.estibas.length + 1, lotes: [], cajas: 0, kg: 0, lecturas: [], etq: null, cambio: false, cerrada: false, vencRotulo: '' }; rx.estibas.push(e); rx.act = rx.estibas.length - 1; }
@@ -18584,7 +18593,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const c = rx.tipo === 'PESO' && rxSuelto() ? 0 : (l.cajas || 1), kg = rx.tipo === 'PESO' ? (l.kg || 0) : 0;
     lt.cajas = +(lt.cajas + c).toFixed(3); lt.kg = +(lt.kg + kg).toFixed(3);   // la suma exacta (sin que se cuelen decimales de más)
     e.cajas = +(e.cajas + c).toFixed(3); e.kg = +(e.kg + kg).toFixed(3);
-    if (l.porCaja) e.nCaj = (e.nCaj || 0) + 1;   // peso por caja: una caja más
+    if (l.porCaja) {   // peso por caja: una caja más
+      e.nCaj = (e.nCaj || 0) + 1;
+      // Primera caja de la estiba: el embalaje sigue el que se usó antes con este producto (si hay); si no, el de esta caja
+      if (!(e.emb > 0)) { const m = rxMem('rxEmb')[rx.codigo]; e.emb = m > 0 ? m : (c || kg); rxEmbRecordar(rx.codigo, e.emb); }
+    }
     if (l.raw) e.lecturas.push(l.raw);
     // Lo cargado, uno por uno (para verlo y quitar el que esté mal)
     if (!e.movs) e.movs = [];
@@ -18595,7 +18608,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (e.etq) e.cambio = true;   // ya tenía rótulo: hay que reimprimirlo
     if (loteNuevo && rxVencs(e).length > 1) e.vencRotulo = '';   // apareció otro vencimiento: se vuelve a preguntar al imprimir
     rx.pend = null;
-    rx.ult = l.gs1 ? { gs1: true, lote: l.lote, venc: l.venc, kg: l.kg, libras: l.libras } : null;
+    rx.ult = l.gs1 ? { gs1: true, lote: l.lote, venc: l.venc, kg: l.kgLeido != null ? l.kgLeido : l.kg, libras: l.libras } : null;
     if (l.gs1) { if (l.lote) rx.lote = l.lote; if (l.venc) rx.venc = l.venc; }
     if (l.manual && rxImpAgr()) {
       e.cerrada = true; rx.act = -1;
@@ -18605,8 +18618,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       return;
     }
     guardarRx(); pitido(); rxPintar();
-    if ((l.manual || l.porCaja) && rxSuelto()) setTimeout(rxFocoCant, 0);
-    if (l.porCaja) return rxMsg(`Estiba ${e.n} · <b>caja ${e.nCaj}</b>: +${rxN(c || kg)}${kg ? ' kg' : ''} · total ${rxN(rxCantEst(e))}${kg ? ' kg' : ''}`, 'bien');
+    if ((l.manual || (l.porCaja && !l.gs1)) && rxSuelto()) setTimeout(rxFocoCant, 0);
+    if (l.porCaja) {
+      const kgT = rx.tipo === 'PESO' || l.gs1 ? ' kg' : '';
+      rxMsg(`Estiba ${e.n} · <b>caja ${e.nCaj}</b>: +${rxN(c || kg)}${kgT} · <b>total ${rxN(rxCantEst(e))}${kgT}</b>${l.repetida ? ' <span class="small">(misma etiqueta otra vez)</span>' : ''}`, 'bien');
+      if (l.gs1) { const s = $('rxScan'); if (s) s.focus(); }   // escaneando: el lector queda listo para la siguiente
+      return;
+    }
     rxMsg(`${nueva && rx.estibas.length > 1 ? '<b>Estiba nueva.</b> ' : ''}Estiba ${e.n}: ${c ? `+${rxN(c)} ${rxSuelto() ? 'und' : 'cj'}` : ''}${kg ? `${c ? ' · ' : ''}+${rxN(kg)} kg` : ''}${loteNuevo ? ` · <b>esta estiba ya tiene ${e.lotes.length} lotes${rxVencs(e).length > 1 ? ` y ${rxVencs(e).length} vencimientos` : ''}</b>` : ''}${e.etq ? ' · <b>el rótulo cambió: reimprímelo</b>' : ''}`, 'bien');
     if (!(l.manual && rxSuelto())) { const s = $('rxScan'); if (s) s.focus(); }
   }
@@ -18681,33 +18699,29 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const a = prodDe(rx.codigo) || {};
     rxOtro = { pid: p.id, raw, antes: rx.codigo, antesNom: a.nombre || '' };
     rxMal(`<b>Es otro producto:</b> ${esc(p.id)} · ${esc(p.nombre)}.`);
-    abrirModal(`<div class="fila-sb"><span class="h2">Es un producto diferente</span>${btnCerrar()}</div>
-      <div class="rx-otro mt8"><span class="small muted">Estás cargando</span><b>${esc(rx.codigo)} · ${esc(a.nombre || '')}</b>
+    const lleva = rx.estibas.filter(e => e.cajas > 0 || e.kg > 0).map(rxQtyTxt).join(' + ');
+    abrirModal(`<div class="fila-sb"><span class="h2">Nuevo producto</span>${btnCerrar()}</div>
+      <div class="rx-otro mt8"><span class="small muted">Estás cargando</span><b>${esc(rx.codigo)} · ${esc(a.nombre || '')}</b>${lleva ? `<span class="small">${lleva}</span>` : ''}
         <span class="small muted mt8">Escaneaste</span><b class="txt-naranja">${esc(p.id)} · ${esc(p.nombre)}</b></div>
-      <span class="mt12">¿Dónde va este producto?</span>
-      <span class="muted small mt4">Lo que llevas de ${esc(rx.codigo)} se guarda en el recibo y se sigue con ${esc(p.id)}. Cada producto lleva su propio rótulo.</span>
-      <div class="dos mt16"><button id="rxOtroMisma" class="btn btn-pri btn-xl" onclick="rxOtroSeguir(true)">En la misma estiba</button>
-        <button class="btn btn-sec btn-xl" onclick="rxOtroSeguir(false)">En otra estiba</button></div>
-      <button class="btn btn-sec mt8" onclick="rxOtro=null; cerrarModal(); const s=$('rxScan'); if (s) s.focus();">Me equivoqué: no lo agregues</button>`);
-    setTimeout(() => { const b = $('rxOtroMisma'); if (b) b.focus(); }, 0);
+      <span class="h3 mt12">¿Deseas cerrar el anterior?</span>
+      <span class="muted small mt4">Sí: ${esc(rx.codigo)} se guarda en el recibo y sigues con ${esc(p.id)}. No: sigues cargando ${esc(rx.codigo)} y esta lectura no se suma.</span>
+      <div class="dos mt16"><button id="rxOtroSi" class="btn btn-pri btn-xl" onclick="rxOtroSeguir()">Sí</button>
+        <button class="btn btn-sec btn-xl" onclick="rxOtro=null; cerrarModal(); rxMsg('Sigues cargando ${esc(rx.codigo)}. La lectura del otro producto no se sumó.', 'bien'); const s=$('rxScan'); if (s) s.focus();">No</button></div>`);
+    setTimeout(() => { const b = $('rxOtroSi'); if (b) b.focus(); }, 0);
   }
-  function rxOtroSeguir(misma) {
+  function rxOtroSeguir() {
     const o = rxOtro; rxOtro = null; cerrarModal();
     if (!o || !rx || rx.codigo !== o.antes) return;
     const ests = rx.estibas.filter(e => e.cajas > 0 || e.kg > 0);
-    if (ests.some(e => e.lotes.some(l => !l.lote || !l.venc))) return rxMal(`Antes de pasar a ${esc(o.pid)}: a ${esc(o.antes)} le falta el lote o el vencimiento en alguna estiba.`);
-    if (rx.tipo === 'PESO' && ests.some(e => !(e.kg > 0))) return rxMal(`Antes de pasar a ${esc(o.pid)}: hay estibas de ${esc(o.antes)} sin peso.`);
-    if (rx.pend) { rxFocoProd(); return rxMal(`Antes de pasar a ${esc(o.pid)}: hay una lectura de ${esc(o.antes)} esperando el lote o el vencimiento.`); }
-    const nota = (R, txt) => { R.novedad = [R.novedad, txt].filter(Boolean).join(' · '); };
-    if (misma) nota(rx, `Estiba mixta con ${o.pid} · ${(prodDe(o.pid) || {}).nombre || ''}`);
+    // No tenía nada cargado (solo lecturas esperando el lote): se cambia de producto
+    if (!ests.length) { rx = rxVacio(); guardarRx(); return rxLeer(o.raw); }
+    if (rx.pend) { rxFocoProd(); return rxMal(`Antes de cerrar ${esc(o.antes)}: escribe el lote y el vencimiento de lo que escaneaste y da Enter.`); }
+    if (ests.some(e => e.lotes.some(l => !l.lote || !l.venc))) return rxMal(`Antes de cerrar ${esc(o.antes)}: le falta el lote o el vencimiento en alguna estiba.`);
+    if (rx.tipo === 'PESO' && ests.some(e => !(e.kg > 0))) return rxMal(`Antes de cerrar ${esc(o.antes)}: hay estibas sin peso.`);
     rxPedirVenc(ests, () => rxGuardarProducto(() => {
       // Ya se guardó el anterior: se sigue con el nuevo, con la misma lectura
       rxLeer(o.raw);
-      if (rx && rx.codigo === o.pid) {
-        if (misma) nota(rx, `Estiba mixta con ${o.antes} · ${o.antesNom}`);
-        guardarRx();
-        rxMsg(`Guardado ${esc(o.antes)}. Ahora cargas <b>${esc(o.pid)} · ${esc((prodDe(o.pid) || {}).nombre || '')}</b>${misma ? ' en la misma estiba' : ' en otra estiba'}.${rx.pend ? ' Escribe el lote y el vencimiento y da Enter (solo esta vez).' : ''}`, 'bien');
-      }
+      if (rx && rx.codigo === o.pid && !rx.pend) rxMsg(`${esc(o.antes)} cerrado y guardado. Ahora cargas <b>${esc(o.pid)} · ${esc((prodDe(o.pid) || {}).nombre || '')}</b>.`, 'bien');
     }));
   }
 
