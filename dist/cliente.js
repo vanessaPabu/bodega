@@ -18197,6 +18197,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       const x = g[i.codigo] || (g[i.codigo] = { codigo: i.codigo, producto: i.producto, unidad: i.unidad || '', fac: null, llego: 0, estibas: 0, pend: false });
       if (i.cantFactura !== null) x.fac = (x.fac || 0) + i.cantFactura;
       if (i.pendiente) x.pend = true;
+      else if (rx && rx.editItems && rx.editItems.includes(i.id) && rx.codigo === i.codigo) { /* se está editando: va en el borrador */ }
       else { x.llego += i.cantRecibida; if (!x.etqs) x.etqs = new Set(); (i.etiquetas || []).forEach(id => x.etqs.add(id)); if (!(i.etiquetas || []).length) x.sinEtq = (x.sinEtq || 0) + 1; x.estibas = x.etqs.size + (x.sinEtq || 0); }
       if (!x.unidad && i.unidad) x.unidad = i.unidad;
     });
@@ -18268,7 +18269,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         ${foto}<div class="col gap4 flex1" style="min-width:0"><span class="rx-lbl">Recibiendo ahora</span>
           <b class="rx-prod">${esc(p.id)} · ${esc(p.nombre)}</b>
           <span class="small muted">${p.codigoNutresa ? 'Nutresa ' + esc(p.codigoNutresa) + ' · ' : ''}${peso ? 'Peso variable (kg)' : suelto ? 'Por unidad' : `${rx.undX} und por caja`}</span></div>
-        <span class="rx-cab-acc"><button class="link" onclick="rxDescartar()">${rxConCosas() ? 'Descartar' : 'Cambiar'}</button>
+        <span class="rx-cab-acc"><button class="link" onclick="rxDescartar()">${rx.editItems ? 'Cerrar sin guardar' : rxConCosas() ? 'Descartar' : 'Cambiar'}</button>
           ${faltanEan ? '<button class="link rx-ean-btn" onclick="rxAgregarEan()">+ EAN</button>' : ''}</span></div>
       <div class="rx-modo" role="radiogroup" aria-label="¿Cómo viene?">
         ${[['CAJA', 'Caja / cava'], ['SUELTO', 'Suelto'], ['PESO', 'Peso variable']].map(([m, t]) => `<button type="button" role="radio" aria-checked="${rxModoAct() === m}" class="${rxModoAct() === m ? 'on' : ''}" onclick="rxModo('${m}')">${t}</button>`).join('')}
@@ -18320,7 +18321,15 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
             <button class="btn btn-sec btn-mini" onclick="rxImprimir(${i})">${e.etq && !e.cambio ? 'Reimprimir' : 'Imprimir'}</button>
           <button class="icono icono-claro" aria-label="Quitar la estiba ${e.n}" title="Quitar la estiba" onclick="rxQuitarEstiba(${i})">${ICONOS.cerrar}</button></span>
           ${(e.movs || []).length ? `<details class="rx-movs" ${rx.verMovs === e.n ? 'open' : ''} ontoggle="rxVerMovs(${e.n}, this.open)"><summary>Ver lo cargado (${e.movs.length})</summary>
-            <ol class="rx-movs-l">${e.movs.map((m, k) => `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${m.pcj ? (m.gs1 ? 'kg' : '') : suelto ? 'und' : 'cj'}` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
+            <ol class="rx-movs-l">${e.movs.map((m, k) => rx.editMov && rx.editMov.i === i && rx.editMov.k === k
+              // Editando esta carga: se cambia la cantidad (Enter guarda, Esc cancela)
+              ? `<li><span class="flex1 fila gap8"><input id="rxMovEd" class="campo rx-mov-in" type="number" inputmode="decimal" step="any" min="0" value="${rxMovVal(m)}" aria-label="Nueva cantidad"
+                  onkeydown="if (event.key === 'Enter') { event.preventDefault(); rxGuardarMov(${i}, ${k}, this.value); } else if (event.key === 'Escape') { rx.editMov = null; rxPintar(); }">
+                  <span class="muted small">${rxMovUnd(m)}</span></span>
+                <button type="button" class="btn btn-pri btn-mini" onclick="rxGuardarMov(${i}, ${k}, $('rxMovEd').value)">Guardar</button>
+                <button type="button" class="icono icono-claro" aria-label="Cancelar" title="Cancelar" onclick="rx.editMov = null; rxPintar()">${ICONOS.cerrar}</button></li>`
+              : `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${m.pcj ? (m.gs1 ? 'kg' : '') : suelto ? 'und' : 'cj'}` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
+              <button type="button" class="icono icono-claro rx-movs-ed" aria-label="Editar esta cantidad" title="Editar la cantidad" onclick="rxEditarMov(${i}, ${k})">✎</button>
               <button type="button" class="icono icono-claro rx-movs-x" aria-label="Quitar esta carga" title="Quitar" onclick="rxQuitarMov(${i}, ${k})">${ICONOS.cerrar}</button></li>`).join('')}</ol></details>` : ''}</div>` : '').join('')}</div>
       </div>` : ''}
       <details class="small"><summary>Novedad (opcional)</summary><input id="rxNov" class="campo mt4" placeholder="Ej. 2 cajas golpeadas" value="${esc(rx.novedad || '')}" oninput="rx.novedad=this.value; guardarRx()"></details>`;
@@ -18398,8 +18407,15 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // Suma todas las lecturas que esperaban el lote y el vencimiento (la primera y las que se escanearon mientras tanto)
   function rxSoltarPend() {
     const l = [rx.pend].concat(rx.pendMas || []).filter(Boolean);
-    rx.pend = null; rx.pendMas = [];
+    rx.pend = null; rx.pendMas = []; rx.pide = null;
     l.forEach(x => { if (!x.lote) x.lote = rx.lote; if (!x.venc) x.venc = rx.venc; rxSumar(x, x.forzado); });
+  }
+  // Cancelar las lecturas que esperaban el lote o el vencimiento (no se suman)
+  function rxCancelarPend() {
+    rx.pend = null; rx.pendMas = []; rx.pide = null;
+    if (!rxConCosas()) rx = rxVacio();
+    guardarRx(); rxPintar(); rxMsg('No se sumó nada.', 'bien');
+    const s = $('rxScan'); if (s) s.focus();
   }
   function rxSeguir() {
     if (rx.pend && rx.lote && rx.venc) return rxSoltarPend();
@@ -18574,11 +18590,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       if (forzar) l.forzado = true;
       if (l.lote) rx.lote = l.lote; if (l.venc) rx.venc = l.venc;   // lo que sí trae la etiqueta queda escrito
       // Si ya había una esperando, esta también espera (no se pierde ninguna)
-      if (rx.pend && rx.pend !== l) (rx.pendMas || (rx.pendMas = [])).push(l); else rx.pend = l;
+      if (rx.pend && rx.pend !== l) (rx.pendMas || (rx.pendMas = [])).push(l);
+      else { rx.pend = l; rx.pide = { l: !l.lote, v: !l.venc }; }   // qué se pide (queda fijo mientras se escribe)
       guardarRx(); rxPintar();
-      const esperan = 1 + (rx.pendMas || []).length, kgL = l.kgLeido != null ? l.kgLeido : l.kg;
-      rxMsg(`${kgL ? `Leído: <b>${l.libras != null ? `${rxN(l.libras)} lb → ` : ''}${rxN(kgL)} kg</b>. ` : ''}${esperan > 1 ? `<b>${esperan} lecturas esperando.</b> ` : ''}Escribe el ${!l.lote && !l.venc ? 'lote y el vencimiento' : !l.lote ? 'lote' : 'vencimiento'} y da Enter. Se pide una sola vez: lo que escanees después se suma solo.`, 'mal');
-      const x = $(!l.lote ? 'rxLote' : 'rxVen'); if (x) { x.focus(); if (x.select) x.select(); }
+      // Solo lo que hace falta, al momento de escanear
+      const n = 1 + (rx.pendMas || []).length;
+      rxMsg(`${!rx.lote && !rx.venc ? 'Ingresa el lote y la fecha de vencimiento' : !rx.lote ? 'Ingresa el lote' : 'Ingresa la fecha de vencimiento'}${n > 1 ? ` · ${n} cajas esperando` : ''}`, 'mal');
+      const x = $(!rx.lote ? 'rxLote' : 'rxVen'); if (x) { x.focus(); if (x.select) x.select(); }
       return;
     }
     // La misma etiqueta otra vez: se suma igual (cada lectura es una caja); solo se avisa
@@ -18634,6 +18652,34 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (!rx || !rx.rep || !rx.codigo) return;
     rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, cajas: rx.rep.cajas, kg: rx.rep.kg, pc: rx.rep.pc, pe: rx.rep.pe, manual: true });
   }
+  /* ✎ Editar la cantidad de una carga (en «Ver lo cargado»): en peso se corrige el peso; si no, la cantidad (cajas o und) */
+  const rxMovEsKg = m => m.kg > 0;
+  const rxMovVal = m => (rxMovEsKg(m) ? m.kg : m.c);
+  const rxMovUnd = m => (rxMovEsKg(m) || (m.pcj && m.gs1) ? 'kg' : rxSuelto() ? (m.pcj ? '' : 'und') : 'cj');
+  function rxEditarMov(i, k) {
+    rx.editMov = { i, k }; rx.verMovs = (rx.estibas[i] || {}).n; guardarRx(); rxPintar();
+    setTimeout(() => { const x = $('rxMovEd'); if (x) { x.focus(); x.select(); } }, 0);
+  }
+  function rxGuardarMov(i, k, v) {
+    const e = rx.estibas[i], m = e && e.movs && e.movs[k]; if (!m) return;
+    const n = +num(v);
+    if (!(n > 0)) { const x = $('rxMovEd'); if (x) x.focus(); return rxMal('Escribe una cantidad mayor que 0 (para quitarla usa la ✕).'); }
+    const esKg = rxMovEsKg(m), antes = esKg ? m.kg : m.c, dif = +(n - antes).toFixed(3);
+    rx.editMov = null;
+    if (!dif) { guardarRx(); return rxPintar(); }
+    const lt = e.lotes.find(x => rxClave(x.lote, x.venc) === rxClave(m.lote, m.venc));
+    if (esKg) { m.kg = n; e.kg = +(e.kg + dif).toFixed(3); if (lt) lt.kg = +(lt.kg + dif).toFixed(3); }
+    else { m.c = n; e.cajas = +(e.cajas + dif).toFixed(3); if (lt) lt.cajas = +(lt.cajas + dif).toFixed(3); }
+    if (e.etq) e.cambio = true;   // ya tenía rótulo: hay que reimprimirlo
+    guardarRx(); rxPintar();
+    rxMsg(`Estiba ${e.n}: se corrigió ${rxN(antes)} → <b>${rxN(n)}</b>${rxMovUnd(m) ? ' ' + rxMovUnd(m) : ''}. Total ${rxQtyTxt(e)}.${e.etq ? ' <b>Reimprime el rótulo.</b>' : ''}`, 'bien');
+  }
+  // Anular el rótulo de una estiba que se quitó. Editando algo ya guardado, se anula solo al guardar los cambios
+  // (si se cierra sin guardar, el rótulo sigue bien).
+  function rxAnular(id, motivo) {
+    if (rx.editItems) { (rx.anular || (rx.anular = [])).push({ id, motivo }); return; }
+    llamar('bdAnularEtiqueta', { etiquetaId: id, motivo, usuario: ses.nombre }).catch(() => {});
+  }
   // Quitar una carga que quedó mal (de la lista de la estiba)
   function rxQuitarMov(i, k) {
     const e = rx.estibas[i], m = e && e.movs && e.movs[k]; if (!m) return;
@@ -18648,7 +18694,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (e.vencRotulo && rxVencs(e).indexOf(e.vencRotulo) < 0) e.vencRotulo = '';
     const txt = `${m.c ? rxN(m.c) + (rxSuelto() ? ' und' : ' cj') : ''}${m.kg ? (m.c ? ' · ' : '') + rxN(m.kg) + ' kg' : ''}`;
     if (!(e.cajas > 0) && !(e.kg > 0)) {   // quedó vacía: se quita (y si ya tenía rótulo, se anula)
-      if (e.etq) llamar('bdAnularEtiqueta', { etiquetaId: e.etq, motivo: 'Recibo: se quitó lo que tenía la estiba', usuario: ses.nombre }).catch(() => {});
+      if (e.etq) rxAnular(e.etq, 'Recibo: se quitó lo que tenía la estiba');
       rx.estibas.splice(i, 1); rx.estibas.forEach((x, n) => (x.n = n + 1));
       rx.act = rx.act === i ? -1 : rx.act > i ? rx.act - 1 : rx.act;
       guardarRx(); rxPintar();
@@ -18678,13 +18724,19 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const e = rx.estibas[i]; if (!e) return;
     if (e.etq && rx.quitarEtq !== e.etq) { rx.quitarEtq = e.etq; return rxMal(`Toca ✕ otra vez para quitar la estiba ${e.n} (${rxQtyTxt(e)}). Su rótulo ${esc(e.etq)} se anula.`); }
     rx.quitarEtq = null;
-    if (e.etq) llamar('bdAnularEtiqueta', { etiquetaId: e.etq, motivo: 'Recibo: se quitó la estiba', usuario: ses.nombre }).catch(() => {});
+    if (e.etq) rxAnular(e.etq, 'Recibo: se quitó la estiba');
     rx.estibas.splice(i, 1); rx.estibas.forEach((x, k) => (x.n = k + 1));
     rx.act = rx.act === i ? -1 : rx.act > i ? rx.act - 1 : rx.act;
     guardarRx(); rxPintar();
     rxMsg(`Se quitó la estiba ${e.n}${e.etq ? ` y su rótulo ${esc(e.etq)} quedó anulado` : ''}.`, 'bien');
   }
   function rxDescartar() {
+    // Editando algo ya guardado: se cierra sin guardar los cambios (lo guardado y sus rótulos quedan como estaban)
+    if (rx.editItems) {
+      if (!rx.confirmar) { rx.confirmar = true; return rxMal('Toca «Cerrar sin guardar» otra vez: los cambios no se guardan y el producto queda como estaba.'); }
+      rx = rxVacio(); guardarRx(); rxPintar(); rxMsg('Se cerró sin cambios.', 'bien');
+      const s0 = $('rxScan'); if (s0) s0.focus(); return;
+    }
     if (rxConCosas() && !rx.confirmar) { rx.confirmar = true; return rxMal('Toca «Descartar» otra vez para borrar lo que llevas de este producto (no se ha guardado).'); }
     const conRotulo = rx.estibas.filter(e => e.etq).map(e => e.etq);
     if (conRotulo.length) conRotulo.forEach(id => llamar('bdAnularEtiqueta', { etiquetaId: id, motivo: 'Recibo: se descartó lo que se estaba bajando', usuario: ses.nombre }).catch(() => {}));
@@ -18729,7 +18781,9 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   function rxElegir(cod) {
     if (!puede('recibir') || rcAct.estado !== 'ABIERTA') return;
     if (rx.codigo === cod) { const s = $('rxScan'); if (s) s.focus(); return; }
-    if (rxConCosas()) return rxMal(`Estás recibiendo <b>${esc(rx.codigo)}</b>. Toca «Terminé este producto» antes de pasar a ${esc(cod)}.`);
+    if (rxConCosas() || rx.pend) return rxMal(`Estás recibiendo <b>${esc(rx.codigo)}</b>. Toca «Terminé este producto» antes de pasar a ${esc(cod)}.`);
+    // Ya se terminó antes: se abre como quedó (estibas y lo cargado) para editarlo
+    if (rxAbrirGuardado(cod)) { const a = $('rxActual'); if (a && !esAncho()) a.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     rx = rxPara(cod); guardarRx(); rxPintar();
     const a = $('rxActual'); if (a && !esAncho()) a.scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (rxSuelto() || !rx.lote || !rx.venc) return rxFocoProd();
@@ -18823,12 +18877,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // Número de estiba en el rótulo («ESTIBA 2»): solo cuando de este producto hay (o vienen) varias estibas en el recibo.
   // Cuenta también las que ya se guardaron antes en el recibo. 0 = el rótulo va sin número.
   function rxNumEst(R, rec, e) {
-    const antes = rxEstGuardadas(R.codigo, rec);
+    const antes = rxEstGuardadas(R.codigo, rec, R.editItems);
     const total = antes + R.estibas.filter(x => x.cajas > 0 || x.kg > 0).length;
     return R.masEst === true || total > 1 ? antes + e.n : 0;
   }
-  function rxEstGuardadas(cod, rec) {
-    const s = new Set(); (rec.items || []).forEach(i => { if (!i.pendiente && i.codigo === cod) (i.etiquetas || []).forEach(id => s.add(id)); });
+  // excl: líneas que se están editando (sus estibas ya están en el borrador: no se cuentan dos veces)
+  function rxEstGuardadas(cod, rec, excl) {
+    const s = new Set(); (rec.items || []).forEach(i => { if (!i.pendiente && i.codigo === cod && !(excl || []).includes(i.id)) (i.etiquetas || []).forEach(id => s.add(id)); });
     return s.size;
   }
   // Antes de imprimir la primera estiba de un producto: ¿es la única o vienen más? (se pregunta una sola vez por producto)
@@ -18887,7 +18942,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const e = rx.estibas[i]; if (!e || !(e.cajas > 0 || e.kg > 0)) return;
     if (rxVencs(e).length > 1 && !rxVencRot(e)) return rxPedirVenc([e], () => rxImprimir(i, alAgregar));
     // Primera estiba de este producto: se pregunta si es la única (sin número) o vienen más (con número)
-    if (!e.etq && rx.masEst === undefined && rxEstGuardadas(rx.codigo, rcAct) + rx.estibas.filter(x => x.cajas > 0 || x.kg > 0).length === 1) return rxPreguntarMas(() => rxImprimir(i, alAgregar));
+    if (!e.etq && rx.masEst === undefined && rxEstGuardadas(rx.codigo, rcAct, rx.editItems) +rx.estibas.filter(x => x.cajas > 0 || x.kg > 0).length === 1) return rxPreguntarMas(() => rxImprimir(i, alAgregar));
     try {
       const r = await rxRotulo(e);
       rxPintar();
@@ -18916,8 +18971,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const ests = R.estibas.filter(e => e.cajas > 0 || e.kg > 0);
     const nuevos = [];
     for (const e of ests) { const yaTenia = !!e.etq && !e.cambio && e.vencImpreso === rxVencRot(e); const r = await rxRotuloDe(R, rec, e, guardar); if (!yaTenia) nuevos.push(r); }
-    const etqs = ests.map(e => e.etq).filter(Boolean);
-    if (rec.items.some(i => !i.pendiente && i.codigo === R.codigo && (i.etiquetas || []).some(id => etqs.indexOf(id) >= 0))) return { rec, nuevos, yaEstaba: true };
+    const etqs = ests.map(e => e.etq).filter(Boolean), edit = R.editItems || [];
+    // Ya se guardó (se fue la señal justo después): no se repite. Las líneas que se están editando no cuentan.
+    if (rec.items.some(i => !i.pendiente && i.codigo === R.codigo && edit.indexOf(i.id) < 0 && (i.etiquetas || []).some(id => etqs.indexOf(id) >= 0))) return { rec, nuevos, yaEstaba: true };
+    // Editando lo que ya estaba guardado: se sueltan esas líneas y se guarda otra vez como quedó
+    if (edit.length) rec = await llamar('bdSoltarRecibido', { recepcionId: rec.id, ids: edit });
     const p = prodDe(R.codigo);
     if (p && R.tipo === 'NORMAL' && R.undX && !R.suelto) p.undPorCaja = R.undX;
     const cant = l => R.tipo === 'PESO' ? +l.kg.toFixed(3) : R.unidad === 'UND' ? l.cajas * R.undX : l.cajas;
@@ -18927,7 +18985,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       const mixta = e.lotes.length > 1, sue = !!R.suelto;   // suelto: 1 en cajas (peso: los kg; unidades: la cantidad)
       const pc = sue ? 0 : (e.pc || 0), pe = e.lotes.indexOf(l) === 0 ? (e.pe || 0) : 0, nc = sue ? 1 : l.cajas;   // la estiba se pesa una vez: va con el primer lote
       g.partes.push(Object.assign(R.tipo === 'PESO' ? { pc, nc, pe, pb: +(l.kg + pe + pc * nc).toFixed(3), neto: +l.kg.toFixed(3) } : sue ? { cajas: 1, und: l.cajas } : { cajas: l.cajas, und: R.undX },
-        { lote: l.lote, venc: l.venc, estiba: e.n, etiqueta: e.etq, mixta, vencRotulo: rxVencRot(e), lecturas: (e.lecturas || []).length }, sue ? { suelto: true } : {}));
+        { lote: l.lote, venc: l.venc, estiba: e.n, etiqueta: e.etq, mixta, vencRotulo: rxVencRot(e), lecturas: (e.lecturas || []).length }, sue ? { suelto: true } : {},
+        e.nCaj > 0 ? { nCajEst: e.nCaj, emb: rxEmb(e) } : {}));   // peso por caja: para poder volver a abrirlo y editarlo
       if (g.etiquetas.indexOf(e.etq) < 0) g.etiquetas.push(e.etq);
       g.cantidad = +(g.cantidad + cant(l)).toFixed(3);
     }));
@@ -18955,9 +19014,68 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     rxFotosAsignar(rx, rcAct);
     const sinImprimir = res.nuevos.filter(r => r && r.id);
     rotulos = sinImprimir.slice().reverse().concat(rotulos || []);
+    (rx.anular || []).forEach(a => llamar('bdAnularEtiqueta', { etiquetaId: a.id, motivo: a.motivo, usuario: ses.nombre }).catch(() => {}));   // estibas quitadas al editar
+    rx.anular = [];
+    rxHechoGuardar(rx);   // queda como estaba (estibas y lo cargado) para poder volver a abrirlo y editarlo
     rx = rxVacio(); guardarRx(); pitido(); pintarApp();
     if (luego) luego();
     if (sinImprimir.length) preguntarImpresion(sinImprimir); else if (!luego) toast('Producto guardado en el recibo', 'ok');
+  }
+
+  /* ----- Volver a abrir un producto ya terminado (tocarlo en la tabla): la misma vista con sus estibas y lo cargado ----- */
+  function rxHechoGuardar(R) {
+    if (!R || !R.recId || !R.codigo) return;
+    const m = leerLS('rxHechos') || {}, s = JSON.parse(JSON.stringify(R));
+    s.editItems = null; s.pend = null; s.pendMas = []; s.editMov = null; s.act = -1;
+    s.estibas.forEach(e => { e.cerrada = true; });
+    m[R.recId + '|' + R.codigo] = s;
+    // Solo los últimos 60 productos (para no llenar el equipo)
+    const ks = Object.keys(m); if (ks.length > 60) ks.slice(0, ks.length - 60).forEach(k => delete m[k]);
+    guardarLS('rxHechos', m);
+  }
+  // Lo guardado en el recibo, armado como borrador (si este equipo no tiene cómo quedó): estibas por rótulo con sus lotes
+  function rxDesdeItems(cod, its) {
+    const partes = [];
+    its.forEach(i => (i.partes || []).forEach(pt => partes.push(Object.assign({}, pt, { lote: pt.lote || i.lote, venc: pt.venc || i.vencimiento }))));
+    if (!partes.length) return null;
+    const p = prodDe(cod) || {}, R = rxVacio(), peso = (its[0].tipo || '') === 'PESO', sue = partes.some(pt => pt.suelto);
+    Object.assign(R, { codigo: cod, tipo: peso ? 'PESO' : 'NORMAL', suelto: sue, unidad: peso ? 'KG' : sue ? 'UND' : (its[0].unidad === 'UND' ? 'UND' : 'CJ'),
+      undX: sue || peso ? 1 : ((partes.find(pt => pt.und) || {}).und || p.undPorCaja || 1), novedad: '' });
+    if (partes.some(pt => pt.nCajEst)) R.porCaja = true;
+    const porEst = {};
+    partes.forEach(pt => {
+      const k = pt.etiqueta || ('n' + pt.estiba);
+      const e = porEst[k] || (porEst[k] = { n: 0, lotes: [], cajas: 0, kg: 0, lecturas: [], movs: [], etq: pt.etiqueta || null, cambio: false, cerrada: true, vencRotulo: pt.vencRotulo || '', pc: 0, pe: 0, orden: Number(pt.estiba) || 0 });
+      const kg = peso ? Number(pt.neto) || 0 : 0, c = peso ? (sue ? 0 : Number(pt.nc) || 0) : sue ? Number(pt.und) || 0 : Number(pt.cajas) || 0;
+      let lt = e.lotes.find(x => rxClave(x.lote, x.venc) === rxClave(pt.lote, pt.venc));
+      if (!lt) { lt = { lote: pt.lote, venc: pt.venc, cajas: 0, kg: 0 }; e.lotes.push(lt); }
+      lt.cajas = +(lt.cajas + c).toFixed(3); lt.kg = +(lt.kg + kg).toFixed(3);
+      e.cajas = +(e.cajas + c).toFixed(3); e.kg = +(e.kg + kg).toFixed(3);
+      if (pt.pc) e.pc = Number(pt.pc) || 0; if (pt.pe) e.pe = +(e.pe + (Number(pt.pe) || 0)).toFixed(3);
+      if (pt.nCajEst) { e.nCaj = Number(pt.nCajEst); if (pt.emb) e.emb = Number(pt.emb); }
+      e.movs.push({ c, kg, lote: pt.lote, venc: pt.venc, raw: '', gs1: false, pe: Number(pt.pe) || 0 });
+    });
+    R.estibas = Object.values(porEst).sort((a, b) => a.orden - b.orden);
+    R.estibas.forEach((e, k) => { e.n = k + 1; e.vencImpreso = rxVencRot(e); delete e.orden; });
+    if (R.estibas.length > 1) R.masEst = true;
+    const ult = partes[partes.length - 1]; R.lote = ult.lote || ''; R.venc = ult.venc || '';
+    return R;
+  }
+  // Abre lo ya guardado de un producto para corregirlo. Al tocar «Terminé este producto» se guarda otra vez como quedó.
+  function rxAbrirGuardado(cod) {
+    const its = rcAct.items.filter(i => i.codigo === cod && !i.pendiente);
+    if (!its.length) return false;
+    const etqs = new Set(); its.forEach(i => (i.etiquetas || []).forEach(id => etqs.add(id)));
+    const total = +its.reduce((a, i) => a + (Number(i.cantRecibida) || 0), 0).toFixed(3);
+    // Lo que quedó en este equipo, si coincide con lo guardado (mismos rótulos y misma cantidad); si no, se arma de lo guardado
+    let R = (leerLS('rxHechos') || {})[rcAct.id + '|' + cod];
+    if (R && !(R.estibas.every(e => !e.etq || etqs.has(e.etq)) && Math.abs(rxCantDe(R) - total) < 0.001)) R = null;
+    if (!R) R = rxDesdeItems(cod, its);
+    if (!R) return false;
+    R.recId = rcAct.id; R.editItems = its.map(i => i.id); R.act = -1; R.pend = null; R.pendMas = []; R.editMov = null;
+    rx = R; guardarRx(); rxPintar();
+    rxMsg(`Editando lo que ya se guardó de <b>${esc(cod)}</b>. Corrige (✎ en «Ver lo cargado»), agrega o quita, y toca «Terminé este producto» para guardar los cambios.`, 'bien');
+    return true;
   }
 
   /* ----- Foto del lote y el vencimiento: se lee lo que dice (lote y fecha) y se llenan solos. La foto queda guardada
