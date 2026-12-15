@@ -4463,7 +4463,10 @@
     const set = racksBuscados();   // buscando un rack: solo las filas que coinciden
     let h = '';
     zs.forEach(z => {
-      const filas = sede.racks.filter(r => r.zonaId === z.id && (!set || set.has(r.id)));
+      // En orden del número de la fila del código (almacén y fila), igual que en el computador
+      const nOrd = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : 1e9; };
+      const filas = sede.racks.filter(r => r.zonaId === z.id && (!set || set.has(r.id)))
+        .sort((a, b) => nOrd(almNum(a)) - nOrd(almNum(b)) || nOrd(filaNum(a)) - nOrd(filaNum(b)) || String(a.nombre).localeCompare(String(b.nombre), 'es', { numeric: true }));
       if (!filas.length) return;
       if (!zv) h += `<div class="gf-zona"><i style="background:${esc(z.color || '#999')}"></i>${esc(z.nombre)}<span>${ocupacionZona(z)}</span></div>`;
       h += filas.map(gfFilaHtml).join('');
@@ -4474,7 +4477,7 @@
   const gfColor = z => (/^#[0-9a-f]{6}$/i.test((z && z.color) || '') ? z.color : '');
   function gfFilaHtml(r) {
     const z = sede.zonaPorId[r.zonaId], c = gfColor(z);
-    const esps = sede.espacios.filter(e => e.rackId === r.id);
+    const esps = sede.espacios.filter(e => e.rackId === r.id && espVisible(e));   // solo las ubicaciones que se usan
     const ocup = esps.filter(e => lineasDe(e.id).length).length;
     const niveles = [...new Set(esps.map(e => e.nivel))].sort((a, b) => b - a);
     const alto = n => Math.max(1, n) * 16 + 6;
@@ -4487,7 +4490,7 @@
     const raks = pos.map(x => x.rak).filter(Boolean), unicos = new Set(raks).size === raks.length;
     let cols = '';
     pos.forEach(({ p, rak }) => {
-      const n = new Set(espaciosDe(r.id, p).map(e => e.nivel)).size;
+      const n = new Set(espaciosVis(r.id, p).map(e => e.nivel)).size;
       cols += `<div class="gf-col"><div class="gf-barra" style="height:${alto(n || niveles.length)}px">${celdaHtml(r, p, 'pc')}</div><span class="gf-n">${esc(unicos && rak ? rak : posNum(r.id, p))}</span></div>`;
     });
     return `<div class="gf-fila" ${c ? `style="border-color:${hexA(c, .55)};background-color:${hexA(c, .08)}"` : ''}>
@@ -4515,7 +4518,7 @@
   }
 
   function ocupacionZona(z) {
-    const esps = sede.espacios.filter(e => sede.rackPorId[e.rackId] && sede.rackPorId[e.rackId].zonaId === z.id);
+    const esps = sede.espacios.filter(e => sede.rackPorId[e.rackId] && sede.rackPorId[e.rackId].zonaId === z.id && espVisible(e));
     if (!esps.length) return sede.racks.some(r => r.zonaId === z.id) ? 'Sin niveles' : 'Sin racks';
     const ocup = esps.filter(e => lineasDe(e.id).length).length;
     return (ocup ? Math.max(1, Math.round(ocup * 100 / esps.length)) : 0) + '% ocupado';
