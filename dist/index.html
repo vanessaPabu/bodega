@@ -101,6 +101,9 @@
   .bg-dif { color: var(--txt-naranja); font-weight: 700; }
   .bg-tabla tr.bg-sede td { background: var(--seg); border-top: 0; padding-top: 4px; padding-bottom: 4px; }
   .error { color: var(--txt-rojo); font-size: 14px; margin: 8px 0 0; }
+  /* Ubicación que no existe: el campo en rojo y el aviso debajo, mientras se escribe */
+  .campo.campo-mal { border-color: var(--txt-rojo) !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--txt-rojo) 25%, transparent); }
+  .ubic-aviso { display: block; font-weight: 600; margin-top: 4px; }
   .cargando { padding: 60px 20px; text-align: center; color: var(--muted); }
   .punto { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
   .link { background: none; border: none; color: var(--pri); font-size: 14px; font-weight: 600; padding: 8px 0; }
@@ -314,6 +317,12 @@
     #print.modo-etq .etq { padding: 2mm; }
     #print.modo-etq .etq span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #print.modo-etq .etq svg { width: auto; max-width: 100%; height: var(--alto-cb, 22mm); }
+    /* Etiquetas de ubicación (plano, «Con niveles» y Configuración): pequeñas, 2 por fila para ahorrar papel */
+    #print.modo-ubic { display: grid !important; grid-template-columns: repeat(2, 1fr); gap: 3mm 4mm; color: #000; background: #FFF; font-family: 'IBM Plex Sans', Arial, sans-serif; }
+    #print.modo-ubic .etq-u { border: 1px solid #000; border-radius: 4px; padding: 2mm; break-inside: avoid; page-break-inside: avoid; display: flex; flex-direction: column; align-items: center; gap: 1mm; overflow: hidden; }
+    #print.modo-ubic .etq-u b { font-size: 13pt; }
+    #print.modo-ubic .etq-u span { font-size: 9pt; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #print.modo-ubic .etq-u svg { width: auto; max-width: 100%; height: var(--alto-cb, 16mm); }
     body { background: #FFFFFF !important; }
     #print.modo-rotulo { display: block !important; }
     .rotulo { border: 2px solid #000; color: #000; font-family: Arial, Helvetica, sans-serif; display: flex; flex-direction: column; }
@@ -541,6 +550,7 @@
   .lugar-chip.e2-vencido { border-left-color: var(--vencido); }
 
   /* ---------- Rotación ---------- */
+  .pv-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; border-radius: 8px; background: var(--fondo2, #f6f7f9); color: inherit; }
   .alerta-fefo { padding: 12px; border-radius: 10px; background: var(--sal-bg); color: var(--sal-tx); border: 1px solid var(--sal-bd); font-size: 14px; line-height: 1.45; }
   .alerta-fefo .lbl, .alerta-fefo .campo { display: block; width: 100%; }
   .alerta-fefo .campo { color: var(--txt); }
@@ -2034,7 +2044,7 @@
     .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-DBiLQ78I.js"></script>
+  <script type="module" crossorigin src="./assets/index-BcbSZCYp.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>
