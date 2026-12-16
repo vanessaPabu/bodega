@@ -18229,6 +18229,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   // Número de factura: 16,950.00 · 29.000,000000 · 1196.110000 · 16.456 · 2.00 · 0-
   function numFac(t) {
     t = String(t == null ? '' : t).replace(/\s/g, '').replace(/^\$/, '');
+    // Leído como imagen: el último cero cortado en el PDF sale como C, O o «(» (1,620.0C → 1,620.00)
+    t = t.replace(/^([\d.,]*\d[.,]\d)[CcOo(]$/, '$10');
     if (!t || !/^-?[\d.,]+-?$/.test(t)) return null;
     const neg = /-/.test(t); t = t.replace(/-/g, '');
     const c = t.lastIndexOf(','), d = t.lastIndexOf('.');
@@ -18272,6 +18274,12 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         if (info.numero) break;
       }
     }
+    // Leído como imagen: cada palabra va aparte; el número va en el mismo renglón del título o en el de abajo
+    for (let i = 0; i < rs.length && !info.numero; i++) {
+      if (!/FACTURA\s+ELECTR[OÓ]NICA\s+DE\s+VENTA/i.test(rs[i].txt) || /Representaci/i.test(rs[i].txt)) continue;
+      const cand = rs[i].txt.replace(/^.*DE\s+VENTA\s*:?\s*/i, '').split(/\s+/).concat(...[1, 2].map(k => rs[i + k] && rs[i + k].p === rs[i].p ? rs[i + k].items.map(x => x.s.trim()) : []));
+      info.numero = cand.find(x => esNum(x)) || '';
+    }
     if (!info.numero) info.numero = ((todo.match(/FACTURA\s*(?:No\.?|N[°º.])\s*:?\s*([A-Z0-9-]{4,})/i) || [])[1]) || '';
     // Fecha de la factura
     for (let i = 0; i < rs.length && !info.fechaFactura; i++) {
@@ -18293,7 +18301,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
         const w = x.split(/\s+/); let k = w.length; while (k > 0 && w.length - k < 6 && !/\d/.test(w[k - 1])) k--; x = w.slice(k).join(' ');
         return /(S\.?\s?A\.?\s?S\.?|S\.\s?A\.?|LTDA\.?|SAS)$/i.test(x) && /[A-Z]{3}/i.test(x) && !/ATLANTIC/i.test(x) ? x : ''; };
       for (let i = 0; i < rs.length && !info.proveedor; i++) {
-        const k = rs[i].items.findIndex(x => /NIT/i.test(x.s) && nitBase((x.s.match(/NIT\.?\s*:?\s*([\d.\s-]{7,})/i) || [])[1]) === info.nit);
+        // El NIT con su número en el mismo dato, o (leído como imagen) en el dato siguiente
+        const k = rs[i].items.findIndex((x, j) => /NIT/i.test(x.s) && nitBase((x.s.match(/NIT\.?\s*:?\s*([\d.\s-]{7,})/i) || [])[1] || (/^NIT\.?:?$/i.test(x.s.trim()) && rs[i].items[j + 1] ? rs[i].items[j + 1].s : '')) === info.nit);
         if (k < 0) continue;
         const it = rs[i].items[k], enItem = it.s.slice(0, it.s.search(/NIT/i));
         const izq = rs[i].items.slice(0, k).filter(x => x.x > it.x - 420).map(x => x.s).join(' ');
@@ -18455,15 +18464,55 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     return leerFotoFactura(txt);
   }
 
+  /* ----- PDF sin texto legible: algunas facturas (Alpina, por ejemplo) traen letras que no se pueden copiar
+     (salen símbolos raros) y los PDF escaneados no traen texto. Se dibuja cada hoja como imagen y se lee con el
+     mismo lector de fotos, palabra por palabra con su posición: así se leen las columnas igual que un PDF normal. ----- */
+  function pdfIlegible(rs) {
+    const t = rs.map(r => r.txt).join('');
+    const raros = (t.match(/[-�]/g) || []).length, buenos = (t.match(/[A-Za-z0-9]/g) || []).length;
+    return buenos < 40 || raros > buenos;
+  }
+  async function leerPdfConOcr(archivo, avance) {
+    if (typeof rxOcrCargar !== 'function') throw new Error('El lector de imágenes no está disponible. Carga el Excel o pega el texto.');
+    const pdfjs = await cargarPdfJs();
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await archivo.arrayBuffer()) }).promise;
+    const w = await rxOcrCargar();
+    const ESC = 3, items = [];   // a 3 veces el tamaño se leen bien las letras pequeñas de la tabla
+    let txt = '';
+    const n = Math.min(doc.numPages, 15);
+    for (let p = 1; p <= n; p++) {
+      if (avance) avance(`El PDF no trae el texto legible: leyéndolo como imagen, hoja ${p} de ${n}… (puede tardar)`);
+      const pg = await doc.getPage(p), vp = pg.getViewport({ scale: ESC });
+      const c = document.createElement('canvas');
+      c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+      const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+      await pg.render({ canvasContext: cx, viewport: vp }).promise;
+      const r = await w.recognize(c);
+      const d = (r && r.data) || {};
+      txt += (d.text || '') + '\n';
+      (d.words || []).forEach(x => { const b = x.bbox, s = String(x.text || '').trim(); if (!s || !b) return;
+        items.push({ p, x: b.x0 / ESC, y: (c.height - (b.y0 + b.y1) / 2) / ESC, w: (b.x1 - b.x0) / ESC, s }); });
+      c.width = c.height = 0;   // libera la memoria del celular
+    }
+    return { rs: renglonesDe(items), txt };
+  }
+
   // Lee un PDF y dice qué es y qué trae
-  async function leerDocumentoPdf(archivo) {
-    const rs = await leerPdfRenglones(archivo);
-    if (!rs.length) throw new Error('El PDF no tiene texto (puede ser una foto escaneada). Carga el Excel o pega el texto.');
+  async function leerDocumentoPdf(archivo, avance) {
+    let rs = await leerPdfRenglones(archivo), txtImg = '';
+    if (!rs.length || pdfIlegible(rs)) {
+      const o = await leerPdfConOcr(archivo, avance);
+      rs = o.rs; txtImg = o.txt;
+      if (!rs.length) throw new Error('No se pudo leer el PDF. Carga el Excel o pega el texto.');
+    }
     const dim = leerDim(rs);
     if (dim) return dim;
     const fac = leerFactura(rs);
     if (fac && fac.lineas.length) return fac;
-    return leerOC(rs) || leerTraslado(rs) || (fac && Object.assign(leerGenerico(rs), { info: fac.info })) || leerGenerico(rs);
+    const r = leerOC(rs) || leerTraslado(rs) || (fac && Object.assign(leerGenerico(rs), { info: fac.info })) || leerGenerico(rs);
+    // Leído como imagen y sin productos por columnas: se intenta como la foto de una factura
+    if (txtImg && !(r.lineas || []).length) { const f = leerFotoFactura(txtImg); if (f.lineas.length) return Object.assign(f, { info: Object.assign({}, f.info, fac ? fac.info : {}) }); }
+    return r;
   }
 
   /* ----- Ventana «Nuevo recibo»: 1) Crear con  2) documento  3) vista previa que se puede corregir ----- */
@@ -18666,7 +18715,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     try {
       const foto = /^image\//i.test(f.type || '') || /\.(jpe?g|png|heic|webp)$/i.test(f.name);
       if (foto) { nr.estadoTxt = 'Leyendo la foto… (puede tardar unos segundos)'; pintarNr(); }
-      const r = foto ? await leerFotoDocumento(f) : /\.pdf$/i.test(f.name) ? await leerDocumentoPdf(f) : await nrLeerExcel(f);
+      const r = foto ? await leerFotoDocumento(f) : /\.pdf$/i.test(f.name) ? await leerDocumentoPdf(f, t => { nr.estadoTxt = t; pintarNr(); }) : await nrLeerExcel(f);
       if (r.tipo === 'FACTURA') r.mapa = await nrMapaDe((r.info || {}).nit, (r.info || {}).proveedor || nr.proveedor);
       nrAplicar(r);
     } catch (e) { nr.estado = 'error'; nr.estadoTxt = e.message; pintarNr(); }
