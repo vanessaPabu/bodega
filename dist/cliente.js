@@ -18123,7 +18123,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   function unidadDoc(u) {
     const x = sinTilde(String(u || '')).toUpperCase().trim();
     if (/^(KG|KGS|KGM|KILO|KILOS|K)$/.test(x)) return 'KG';
-    if (x === 'NIU' || x === '94') return '';   // «unidad» de la factura electrónica: se usa la unidad de recibo del producto
+    if (x === 'NIU' || x === '94') return 'UND';   // NIU = unidades en la factura electrónica (KGM = kilogramos, arriba)
     if (/^(UN|UND|UNIDAD|UNIDADES|U|EA|ST|PZ)$/.test(x)) return 'UND';
     return 'CJ';
   }
@@ -18437,7 +18437,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (info.nit && provLista) { const p = provLista.find(x => x.nit && nitBase(x.nit) === info.nit); if (p) info.proveedor = p.nombre; }
     const fe = fechaFac(todo); if (fe) info.fechaFactura = fe;
     const reU = /^(KG|KGS|KGM|KILOS?|UN|UND|UNDS|UNID|UNIDAD|UNIDADES|U|NIU|94|CJ|CJS|CAJ|CAJA|CAJAS|BTO|PAQ|PQ)$/i;
-    const uDe = u => /^(UN|UND|UNDS|UNID|UNIDAD|UNIDADES|U)$/i.test(u) ? 'UND' : /^(NIU|94)$/.test(u) ? '' : unidadDoc(u);
+    const uDe = u => /^(UN|UND|UNDS|UNID|UNIDAD|UNIDADES|U|NIU|94)$/i.test(u) ? 'UND' : unidadDoc(u);
     const lineas = [];
     ls.forEach(l => {
       const t = l.split(' ');
@@ -18455,12 +18455,23 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     });
     return { tipo: 'FACTURA', info, lineas };
   }
-  async function leerFotoDocumento(archivo) {
+  async function leerFotoDocumento(archivo, sap) {
     if (typeof rxOcrCargar !== 'function') throw new Error('El lector de fotos no está disponible.');
     const w = await rxOcrCargar();
-    const r = await w.recognize(await rxOcrImagen(archivo));
+    const img = await rxOcrImagen(archivo);
+    const r = await w.recognize(img);
     const txt = (r && r.data && r.data.text) || '';
     if (!txt.trim()) throw new Error('No se alcanzó a leer la foto. Tómala de frente, con buena luz y que se vea toda la tabla.');
+    // OC / traslado de SAP en papel: se arma cada renglón con la posición de las palabras y se lee como el PDF de SAP
+    if (sap && img && img.width) {
+      try {
+        const k = img.width / 612, items = [];   // a la medida de una hoja de PDF
+        ((r.data && r.data.words) || []).forEach(x => { const b = x.bbox, s = String(x.text || '').trim(); if (!s || !b) return;
+          items.push({ p: 1, x: b.x0 / k, y: (img.height - (b.y0 + b.y1) / 2) / k, w: (b.x1 - b.x0) / k, s }); });
+        const rs = renglonesDe(items), o = rs.length && (leerOC(rs) || leerTraslado(rs));
+        if (o && (o.lineas || []).length) return o;
+      } catch (e) { /* se lee como factura en foto */ }
+    }
     return leerFotoFactura(txt);
   }
 
@@ -18548,12 +18559,12 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       ${!doc ? '' : `<div class="nr-cuerpo mt12">
         <div class="col gap8 nr-izq">
           ${doc === 'LIBRE' ? '<div class="info"><span class="small">Sin documento: la tabla empieza vacía y se llena con lo que vayas escaneando. Se puede recibir cualquier producto de Productos totales.</span></div>' : `
-          <div class="nr-subir-dos ${nrSap(doc) ? 'una' : ''}"><label for="nrArch" class="nr-subir" role="button" tabindex="0"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg><b>Carga ${nrSap(doc) ? 'la OC o el traslado' : 'la factura'}</b>
+          <div class="nr-subir-dos"><label for="nrArch" class="nr-subir" role="button" tabindex="0"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg><b>Carga ${nrSap(doc) ? 'la OC o el traslado' : 'la factura'}</b>
             <span class="small muted">${nrSap(doc) ? 'PDF de SAP, Excel o CSV' : 'PDF, DIM, Excel o CSV'}</span></label>
           <input id="nrArch" type="file" accept=".pdf,.xlsx,.xls,.csv,image/*" class="oculto" onchange="nrArchivo(this)">
-          ${nrSap(doc) ? '' : `<label for="nrFoto" class="nr-subir" role="button" tabindex="0"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.6l1.6-2.2h6.6L16.9 7h2.6A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.6"/></svg><b>Tomar foto</b>
-            <span class="small muted">De la factura en papel</span></label>`}</div>
-          ${nrSap(doc) ? '' : '<input id="nrFoto" type="file" accept="image/*" capture="environment" class="oculto" onchange="nrArchivo(this)">'}
+          ${`<label for="nrFoto" class="nr-subir" role="button" tabindex="0"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h2.6l1.6-2.2h6.6L16.9 7h2.6A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="13" r="3.6"/></svg><b>Tomar foto</b>
+            <span class="small muted">${nrSap(doc) ? 'De la OC o el traslado en papel' : 'De la factura en papel'}</span></label>`}</div>
+          <input id="nrFoto" type="file" accept="image/*" capture="environment" class="oculto" onchange="nrArchivo(this)">
           ${nr.archivo ? `<div class="nr-arch"><span class="nr-ext">${esc((nr.archivo.split('.').pop() || '').toUpperCase().slice(0, 4))}</span>
             <span class="col flex1" style="min-width:0"><b class="small">${esc(nr.archivo)}</b><span class="small ${nr.estado === 'error' ? 'txt-rojo' : nr.estado === 'leyendo' ? 'muted' : 'txt-verde'}">${esc(nr.estadoTxt || '')}</span></span></div>` : ''}
           <details class="small"${nr.pegar ? ' open' : ''}><summary>O pega el texto: código y cantidad (el nombre es opcional)</summary>
@@ -18646,15 +18657,23 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   function nrPrevHtml() {
     if (!nr.lineas.length) return nrBuscarHtml() + '<div class="nr-prev-vacio muted small">Aquí vas a ver los productos del documento antes de crear el recibo. Pega el código y la cantidad, o búscalo arriba.</div>';
     const malos = nr.lineas.filter(l => !prodDe(l.codigo) || !(l.cantidad > 0)).length;
+    // Marcados para cambiar varios a la vez (por su posición en la lista)
+    nr.sel = (nr.sel || []).filter(i => i < nr.lineas.length);
+    const nSel = nr.sel.length, todos = nSel === nr.lineas.length;
     return nrBuscarHtml() + `<div class="fila-sb"><b>Vista previa · lo que debe llegar</b><span class="muted small">${nr.lineas.length} producto${nr.lineas.length === 1 ? '' : 's'}</span></div>
-      <div class="tabla-wrap nr-tabla"><table class="tabla"><thead><tr><th>Código</th><th>Producto</th><th class="num">Cantidad</th><th>Und</th><th></th></tr></thead>
+      <div class="fila gap8 wrap-f masivo-bar"><span class="small"><b>${nSel}</b> marcado${nSel === 1 ? '' : 's'}</span>
+        <span class="small muted">Cambiar la unidad de los marcados a:</span>
+        ${[['CJ', 'Cj'], ['UND', 'Und'], ['KG', 'Kg']].map(([v, t]) => `<button class="btn btn-sec btn-mini" ${nSel ? '' : 'disabled'} onclick="nrMasivo('${v}')">${t}</button>`).join('')}
+        <button class="btn btn-sec btn-mini" ${nSel ? '' : 'disabled'} onclick="nrMasivo('QUITAR')">Quitar marcados</button></div>
+      <div class="tabla-wrap nr-tabla"><table class="tabla"><thead><tr><th><input type="checkbox" aria-label="Marcar todos" ${todos ? 'checked' : ''} onchange="nr.sel = this.checked ? nr.lineas.map((x, k) => k) : []; pintarNr()"></th><th>Código</th><th>Producto</th><th class="num">Cantidad</th><th>Und</th><th></th></tr></thead>
       <tbody>${nr.lineas.map((l, i) => { const p = prodDe(l.codigo), mal = !p || !(l.cantidad > 0); return `<tr class="${mal ? 'nr-mal' : ''}">
+        <td><input type="checkbox" aria-label="Marcar el renglón ${i + 1}" ${nr.sel.includes(i) ? 'checked' : ''} onchange="nrMarcar(${i}, this.checked)"></td>
         <td><input class="campo nr-in" value="${esc(l.codigo)}" aria-label="Código del renglón ${i + 1}" onchange="nrCambiar(${i}, 'codigo', this.value)"></td>
         <td class="small">${p ? esc(p.nombre) + (l.codigoDoc && l.codigoDoc !== l.codigo ? `<br><span class="muted">Código del proveedor ${esc(l.codigoDoc)}${l.cambiado ? ' · se guarda al crear' : l.deMapa ? ' · ya guardado' : ''}</span>` : '') : `<span class="txt-rojo">No existe en Productos totales</span>${l.descripcion ? `<br><span class="muted">${esc(l.descripcion)}</span>` : ''}
           <br><button type="button" class="link small" onclick="nrEscoger(${i})">Escoger el producto</button>`}</td>
         <td class="num"><input class="campo nr-in nr-num" type="number" inputmode="decimal" step="any" min="0" value="${l.cantidad == null ? '' : l.cantidad}" aria-label="Cantidad del renglón ${i + 1}" onchange="nrCambiar(${i}, 'cantidad', this.value)">${l.unidad === 'CJ' && p && p.undPorCaja > 1 && l.cantidad > 0 ? `<span class="small muted nowrap">= ${nInv(l.cantidad * p.undPorCaja)} und</span>` : ''}</td>
         <td><select class="campo nr-in" aria-label="Unidad del renglón ${i + 1}" onchange="nrCambiar(${i}, 'unidad', this.value)">${[['CJ', 'Cj'], ['UND', 'Und'], ['KG', 'Kg']].map(([v, t]) => `<option value="${v}" ${l.unidad === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
-        <td><button class="icono icono-claro" aria-label="Quitar el renglón ${i + 1}" onclick="nr.lineas.splice(${i}, 1); pintarNr()">${ICONOS.cerrar}</button></td></tr>`; }).join('')}</tbody></table></div>
+        <td><button class="icono icono-claro" aria-label="Quitar el renglón ${i + 1}" onclick="nr.lineas.splice(${i}, 1); nr.sel = []; pintarNr()">${ICONOS.cerrar}</button></td></tr>`; }).join('')}</tbody></table></div>
       <button class="link" style="align-self:flex-start" onclick="nr.lineas.push({ codigo: '', cantidad: null, unidad: 'CJ' }); pintarNr()">+ Agregar renglón</button>
       ${malos ? `<div class="alerta-fefo"><b>${malos} renglón${malos === 1 ? '' : 'es'} por corregir:</b> el código no existe o falta la cantidad. Corrígelo o quítalo para poder crear el recibo.</div>` : ''}`;
   }
@@ -18695,6 +18714,19 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       y.codigo = pid; y.cambiado = true; if (!y.unidadPuesta && !(y.docLinea && unidadDoc(y.docLinea.unidadDoc))) y.unidad = umRecibo(p); } });   // la unidad de la factura (kg, und) se respeta
     nrEsc = null; pintarNr();
   }
+  function nrMarcar(i, si) { nr.sel = (nr.sel || []).filter(x => x !== i); if (si) nr.sel.push(i); pintarNr(); }
+  // Cambio masivo: la unidad de todos los marcados, o quitarlos
+  function nrMasivo(v) {
+    const sel = (nr.sel || []).filter(i => nr.lineas[i]);
+    if (!sel.length) return;
+    if (v === 'QUITAR') {
+      if (!confirm(`¿Quitar ${sel.length} renglón${sel.length === 1 ? '' : 'es'} de la vista previa?`)) return;
+      nr.lineas = nr.lineas.filter((x, k) => !sel.includes(k));
+    } else sel.forEach(i => { nr.lineas[i].unidad = v; nr.lineas[i].unidadPuesta = true; });
+    const n = sel.length; nr.sel = [];
+    toast(v === 'QUITAR' ? `${n} quitado${n === 1 ? '' : 's'}` : `Unidad ${v === 'CJ' ? 'Cj' : v === 'UND' ? 'Und' : 'Kg'} en ${n} renglón${n === 1 ? '' : 'es'}`, 'ok');
+    pintarNr();
+  }
   function nrCambiar(i, k, v) {
     const l = nr.lineas[i]; if (!l) return;
     if (k === 'cantidad') l.cantidad = numDoc(v);
@@ -18715,7 +18747,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     try {
       const foto = /^image\//i.test(f.type || '') || /\.(jpe?g|png|heic|webp)$/i.test(f.name);
       if (foto) { nr.estadoTxt = 'Leyendo la foto… (puede tardar unos segundos)'; pintarNr(); }
-      const r = foto ? await leerFotoDocumento(f) : /\.pdf$/i.test(f.name) ? await leerDocumentoPdf(f, t => { nr.estadoTxt = t; pintarNr(); }) : await nrLeerExcel(f);
+      const r = foto ? await leerFotoDocumento(f, nrSap(nr.doc)) : /\.pdf$/i.test(f.name) ? await leerDocumentoPdf(f, t => { nr.estadoTxt = t; pintarNr(); }) : await nrLeerExcel(f);
       if (r.tipo === 'FACTURA') r.mapa = await nrMapaDe((r.info || {}).nit, (r.info || {}).proveedor || nr.proveedor);
       nrAplicar(r);
     } catch (e) { nr.estado = 'error'; nr.estadoTxt = e.message; pintarNr(); }
@@ -18753,7 +18785,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     nr.info = Object.assign({ archivo: nr.archivo }, info);
     // Un código repetido en el documento se suma en un solo renglón
     const m = {};
-    nr.lineas = [];
+    nr.lineas = []; nr.sel = [];
     (r.lineas || []).forEach(l => {
       const codDoc = String(l.codigo || '').trim();
       // Primero lo que ya se aprendió de este proveedor (manda sobre la búsqueda por EAN o código Nutresa)
@@ -18982,13 +19014,15 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (e.modo && (e.modo.tipo !== rx.tipo || !!e.modo.suelto !== !!rx.suelto)) { const g = rx; try { rx = rxModoDe(g, e); return rxQtyTxt(Object.assign({}, e, { modo: null })); } finally { rx = g; } }
     if (rxSuelto() && e.nCaj > 0) return `${e.nCaj} cj · ${rxN(rx.tipo === 'PESO' ? e.kg : e.cajas)}${rx.tipo === 'PESO' ? ' kg' : ''}`;   // peso por caja
     if (rx.tipo === 'PESO') return rxSuelto() ? `${rxN(+e.kg.toFixed(3))} kg` : `${e.cajas} cj · ${rxN(+e.kg.toFixed(3))} kg`;
-    return rxSuelto() ? `${rxN(e.cajas)} und` : `${e.cajas} cj · ${rxN(e.cajas * rx.undX)} und`;
+    return rxSuelto() ? `${rxN(e.cajas)} und` : `${e.cajas} cj${e.sue > 0 ? ` + ${e.sue} sueltas` : ''} · ${rxN(e.cajas * rx.undX + (e.sue || 0))} und`;
   }
+  // Caja / cava con unidades sueltas (e.sue / l.sue): las unidades de más sobre cajas × und por caja
+  const rxSue = x => (x && x.sue > 0 ? x.sue : 0);
   const rxClave = (lote, venc) => String(lote || '').trim().toUpperCase() + '|' + (venc || '');
   const rxConCosas = () => rx && rx.estibas.some(e => e.cajas > 0 || e.kg > 0);
   // Cuánto lleva el borrador, en la unidad del documento
-  const rxCantDe = R => +R.estibas.reduce((a, e) => { const M = e.modo ? Object.assign({}, R, e.modo) : R; return a + (M.tipo === 'PESO' ? e.kg : M.unidad === 'UND' ? e.cajas * M.undX : e.cajas); }, 0).toFixed(3);
-  const rxCant = () => +rx.estibas.reduce((a, e) => a + (rx.tipo === 'PESO' ? e.kg : rx.unidad === 'UND' ? e.cajas * rx.undX : e.cajas), 0).toFixed(3);   // suelto: undX = 1 y unidad UND
+  const rxCantDe = R => +R.estibas.reduce((a, e) => { const M = e.modo ? Object.assign({}, R, e.modo) : R; return a + (M.tipo === 'PESO' ? e.kg : M.unidad === 'UND' ? e.cajas * M.undX + rxSue(e) : e.cajas + rxSue(e) / (M.undX || 1)); }, 0).toFixed(3);
+  const rxCant = () => +rx.estibas.reduce((a, e) => a + (rx.tipo === 'PESO' ? e.kg : rx.unidad === 'UND' ? e.cajas * rx.undX + rxSue(e) : e.cajas + rxSue(e) / (rx.undX || 1)), 0).toFixed(3);   // suelto: undX = 1 y unidad UND
   const rxVencs = e => [...new Set((e.lotes || []).map(l => l.venc).filter(Boolean))].sort();
   const rxLotesTxt = e => (e.lotes || []).map(l => `${esc(l.lote || '—')} · ${l.venc ? fCorta(l.venc) : '—'}${(e.lotes || []).length > 1 ? ` (${rx.tipo === 'PESO' ? (rxSuelto() ? '' : l.cajas + ' cj · ') + rxN(+l.kg.toFixed(3)) + ' kg' : rxN(l.cajas) + (rxSuelto() ? ' und' : ' cj')})` : ''}`).join(' / ');
   const esDocLista = () => rcAct && rcAct.tipo === 'LISTA';            // FACTURA, OC, TRASLADO y «Con OC» de antes: solo lo del documento
@@ -19135,13 +19169,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       x.est = x.fac === null ? '' : !lleva ? 'no' : d === 0 ? 'ok' : d < 0 ? 'falta' : 'sobra';
       x.dif = d;
       return x;
-    }).sort((a, b) => (b.codigo === (rx && rx.codigo)) - (a.codigo === (rx && rx.codigo)));
+    });   // en el mismo orden en que se cargó la lista (el que se está recibiendo va resaltado, sin moverse)
   }
   // Lo cargado de un borrador por unidad (cada estiba con su forma: caja, suelto o peso)
   function rxCantPorU(R) {
     return (R.estibas || []).filter(e => e.cajas > 0 || e.kg > 0).map(e => {
       const M = e.modo ? Object.assign({}, R, e.modo) : R;
-      return M.tipo === 'PESO' ? { c: e.kg, u: 'KG' } : M.unidad === 'UND' ? { c: e.cajas * (M.undX || 1), u: 'UND' } : { c: e.cajas, u: 'CJ' };
+      return M.tipo === 'PESO' ? { c: e.kg, u: 'KG' } : M.unidad === 'UND' || rxSue(e) ? { c: e.cajas * (M.undX || 1) + rxSue(e), u: 'UND' } : { c: e.cajas, u: 'CJ' };
     });
   }
   // Este equipo (para no contarse dos veces en lo que llevan los demás)
@@ -19156,7 +19190,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const R = rx; if (!R || !R.recId || typeof ses === 'undefined' || !ses) return;
     const hay = R.estibas.some(e => e.cajas > 0 || e.kg > 0);
     const datos = hay ? { codigo: R.codigo, tipo: R.tipo, suelto: !!R.suelto, unidad: R.unidad, undX: R.undX,
-      estibas: R.estibas.filter(e => e.cajas > 0 || e.kg > 0).map(e => ({ n: e.n, cajas: e.cajas, kg: e.kg, nCaj: e.nCaj || 0, lotes: e.lotes, modo: e.modo || null, etq: e.etq || null })) } : null;
+      estibas: R.estibas.filter(e => e.cajas > 0 || e.kg > 0).map(e => ({ n: e.n, cajas: e.cajas, kg: e.kg, sue: rxSue(e), nCaj: e.nCaj || 0, lotes: e.lotes, modo: e.modo || null, etq: e.etq || null })) } : null;
     const firma = R.recId + '|' + JSON.stringify(datos);
     if (firma === rxPublicar.firma) return;
     const enviar = () => { rxPublicar.firma = firma; llamar('bdGuardarBorradorRx', { recepcionId: R.recId, equipo: rxEquipo(), usuario: ses.nombre, codigo: R.codigo, datos }).catch(() => { rxPublicar.firma = ''; }); };
@@ -19194,11 +19228,17 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
   function rxEditarLista() {
     if (sinPermiso('rc_editar')) return;
     const ls = rcAct.items.filter(i => i.cantFactura !== null);
+    const pends = ls.filter(i => i.pendiente);
+    rxElSel = rxElSel.filter(id => pends.some(i => i.id === id));
+    const todos = pends.length && pends.every(i => rxElSel.includes(i.id));
     abrirModal(`<div class="fila-sb"><span class="h2">Editar lo que debe llegar</span>${btnCerrar()}</div>
       <span class="muted small mt8">Cambia el código, la cantidad o la unidad y da Enter (o sal del campo): se guarda solo. Lo que ya se recibió solo deja cambiar la cantidad.</span>
       <p id="elErr" class="error" hidden></p>
-      <div class="tabla-wrap mt12"><table class="tabla"><thead><tr><th>Producto</th><th class="num">Debe llegar</th><th>Und</th><th></th></tr></thead><tbody>
+      ${pends.length > 1 ? `<div class="fila gap8 wrap-f mt8"><span class="small"><b>${rxElSel.length}</b> marcado${rxElSel.length === 1 ? '' : 's'} · Cambiar la unidad de los marcados a:</span>
+        ${[['CJ', 'Cj'], ['UND', 'Und'], ['KG', 'Kg']].map(([v, t]) => `<button class="btn btn-sec btn-mini" ${rxElSel.length ? '' : 'disabled'} onclick="rxElMasivo('${v}')">${t}</button>`).join('')}</div>` : ''}
+      <div class="tabla-wrap mt12"><table class="tabla"><thead><tr>${pends.length > 1 ? `<th><input type="checkbox" aria-label="Marcar todos" title="Marcar todos" ${todos ? 'checked' : ''} onchange="rxElMarcar(null, this.checked)"></th>` : ''}<th>Producto</th><th class="num">Debe llegar</th><th>Und</th><th></th></tr></thead><tbody>
       ${ls.map(i => `<tr>
+        ${pends.length > 1 ? `<td>${i.pendiente ? `<input type="checkbox" aria-label="Marcar ${esc(i.producto)}" ${rxElSel.includes(i.id) ? 'checked' : ''} onchange="rxElMarcar('${esc(i.id)}', this.checked)">` : ''}</td>` : ''}
         <td>${i.pendiente ? `<input class="campo" list="dlProductos" autocomplete="off" value="${esc(i.codigo + ' · ' + i.producto)}" aria-label="Producto"
             onfocus="this.select()" onchange="rxLineaDoc('${esc(i.id)}', this.closest('tr'))" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">`
           : `<b>${esc(i.codigo)}</b> · ${esc(i.producto)}<br><span class="small muted">ya recibido</span>`}</td>
@@ -19209,6 +19249,29 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       </tbody></table></div>
       ${ls.length ? '' : '<p class="muted small mt8">No hay nada en la lista.</p>'}
       <button class="btn btn-sec btn-xl mt12" onclick="cerrarModal()">Listo</button>`, 'modal-ancho');
+  }
+  // Cambio masivo de unidad en «Editar lista» (solo lo que no se ha recibido)
+  let rxElSel = [];
+  function rxElMarcar(id, si) {
+    const pends = rcAct.items.filter(i => i.cantFactura !== null && i.pendiente).map(i => i.id);
+    if (id === null) rxElSel = si ? pends : [];
+    else { rxElSel = rxElSel.filter(x => x !== id); if (si) rxElSel.push(id); }
+    rxEditarLista();
+  }
+  async function rxElMasivo(v) {
+    const ids = rxElSel.slice();
+    if (!ids.length) return;
+    let malos = 0, ult = '';
+    for (const id of ids) {
+      const i = rcAct.items.find(x => x.id === id && x.pendiente);
+      if (!i || (i.unidad || 'CJ') === v) continue;
+      try { rcAct = await llamar('bdEditarLineaDoc', { recepcionId: rcAct.id, id, codigo: i.codigo, cantFactura: i.cantFactura, unidad: v }); }
+      catch (e) { malos++; ult = e.message; }
+    }
+    rxElSel = [];
+    rxEditarLista(); pintarApp();
+    if (malos) { const er = $('elErr'); if (er) { er.textContent = `${malos} no se pudieron cambiar: ${ult}`; er.hidden = false; } }
+    else toast('Unidad cambiada en los marcados', 'ok');
   }
   async function rxLineaDoc(id, tr) {
     const err = $('elErr'), inp = tr.querySelector('input[list]'), cant = tr.querySelector('.el-cant'), und = tr.querySelector('.el-und');
@@ -19312,7 +19375,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       : suelto ? `<div class="rx-man rx-man1"><div><label class="lbl" for="rxCantS">${rx.porCaja ? `Caja ${rxCajaSig()}` : 'Cantidad (und)'}</label><input id="rxCantS" class="campo" type="number" inputmode="decimal" step="any" min="0" placeholder="0" value="${preVal}" ${enter}></div></div>${rxPorCajaTxt()}`
       : `<div class="rx-man"><div><label class="lbl" for="rxCj">Cajas / cavas</label><input id="rxCj" class="campo" type="number" inputmode="numeric" min="1" value="1" oninput="rxCalc()" ${enter}></div>
           <div><label class="lbl" for="rxUnd">Und × caja</label><input id="rxUnd" class="campo" type="number" inputmode="numeric" min="1" value="${rx.undX}" oninput="rxCalc()" onchange="rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar()"
-            onkeydown="if (event.key === 'Enter') { event.preventDefault(); rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar(); const c=$('rxCj'); if (c) { c.focus(); c.select(); } }"></div></div>
+            onkeydown="if (event.key === 'Enter') { event.preventDefault(); rx.undX=Math.max(1, Number(this.value)||1); guardarRx(); rxPintar(); const c=$('rxCj'); if (c) { c.focus(); c.select(); } }"></div>
+          <div><label class="lbl" for="rxSue">Sueltas (unidades) <span class="muted small">opcional</span></label><input id="rxSue" class="campo" type="number" inputmode="numeric" min="0" step="1" placeholder="0" oninput="rxCalc()" ${enter}></div></div>
         <div id="rxCalc" class="rx-calc" aria-live="polite">${rxCalcTxt(1, rx.undX)}</div>`}
       ${botones}
       <div class="rx-bots">
@@ -19348,13 +19412,13 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
                   <span class="muted small">${rxMovUnd(m)}</span></span>
                 <button type="button" class="btn btn-pri btn-mini" onclick="rxGuardarMov(${i}, ${k}, $('rxMovEd').value)">Guardar</button>
                 <button type="button" class="icono icono-claro" aria-label="Cancelar" title="Cancelar" onclick="rx.editMov = null; rxPintar()">${ICONOS.cerrar}</button></li>`
-              : `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${m.pcj ? (m.gs1 ? 'kg' : '') : suelto ? 'und' : 'cj'}` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
+              : `<li><span class="flex1">${m.c ? `+${rxN(m.c)} ${m.pcj ? (m.gs1 ? 'kg' : '') : suelto ? 'und' : 'cj'}` : ''}${m.sue > 0 ? ` + ${m.sue} sueltas` : ''}${m.kg ? `${m.c ? ' · ' : ''}${rxN(m.kg)} kg` : ''} <span class="muted">· ${esc(m.lote)} · ${fCorta(m.venc)}${m.gs1 ? ' · GS1' : ''}</span></span>
               <button type="button" class="icono icono-claro rx-movs-ed" aria-label="Editar esta cantidad" title="Editar la cantidad" onclick="rxEditarMov(${i}, ${k})">✎</button>
               <button type="button" class="icono icono-claro rx-movs-x" aria-label="Quitar esta carga" title="Quitar" onclick="rxQuitarMov(${i}, ${k})">${ICONOS.cerrar}</button></li>`).join('')}</ol></details>` : ''}</div>` : '').join('')}</div>
       </div>`;
   }
   // Caja / cava: lo que da la multiplicación mientras se escribe (3 cj × 12 und = 36 und)
-  const rxCalcTxt = (cj, und) => (cj > 0 && und > 0) ? `<b>${rxN(cj)}</b> cj × <b>${rxN(und)}</b> und = <b class="rx-calc-t">${rxN(cj * und)} und</b>` : '';
+  const rxCalcTxt = (cj, und, sue) => (cj > 0 && und > 0) ? `<b>${rxN(cj)}</b> cj × <b>${rxN(und)}</b> und${sue > 0 ? ` + <b>${rxN(sue)}</b> sueltas` : ''} = <b class="rx-calc-t">${rxN(cj * und + (sue > 0 ? sue : 0))} und</b>` : '';
   function rxCalc() {
     const c = $('rxCalc'); if (!c) return;
     if ($('rxPB')) {   // peso variable: báscula − estiba − cavas = neto
@@ -19362,7 +19426,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       c.innerHTML = q.nc > 0 && q.pb > 0 ? `<b class="rx-calc-t ${q.neto > 0 ? '' : 'txt-rojo'}">${rxN(+q.neto.toFixed(3))} kg</b> neto = ${rxN(q.pb)} − ${rxN(q.pe)} estiba − ${rxN(q.nc)} × ${rxN(q.pc)} cava` : '';
       return;
     }
-    c.innerHTML = rxCalcTxt(Math.round(num(($('rxCj') || {}).value) || 0), Math.round(num(($('rxUnd') || {}).value) || 0));
+    c.innerHTML = rxCalcTxt(Math.round(num(($('rxCj') || {}).value) || 0), Math.round(num(($('rxUnd') || {}).value) || 0), Math.round(num(($('rxSue') || {}).value) || 0));
   }
   // Peso variable: lo escrito en pantalla (peso de la cava, cavas, peso de la estiba y báscula) y el neto
   function rxPesos() {
@@ -19637,7 +19701,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     }
     const cj = Math.round(num(($('rxCj') || {}).value) || 0);
     if (!(cj > 0)) return rxMal('Escribe cuántas cajas.');
-    rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, cajas: cj, manual: true });
+    const sue = Math.max(0, Math.round(num(($('rxSue') || {}).value) || 0));
+    rxSumar({ gs1: false, lote: rx.lote, venc: rx.venc, cajas: cj, sue, manual: true });
   }
   // Suma una lectura a la estiba de su lote y vencimiento (la abierta de ese lote; si no hay, una nueva)
   function rxSumar(l, forzar) {
@@ -19671,6 +19736,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const c = rx.tipo === 'PESO' && rxSuelto() ? 0 : (l.cajas || 1), kg = rx.tipo === 'PESO' ? (l.kg || 0) : 0;
     lt.cajas = +(lt.cajas + c).toFixed(3); lt.kg = +(lt.kg + kg).toFixed(3);   // la suma exacta (sin que se cuelen decimales de más)
     e.cajas = +(e.cajas + c).toFixed(3); e.kg = +(e.kg + kg).toFixed(3);
+    const sue = rx.tipo !== 'PESO' && !rxSuelto() ? rxSue(l) : 0;   // caja / cava: unidades sueltas de más
+    if (sue) { lt.sue = rxSue(lt) + sue; e.sue = rxSue(e) + sue; }
     if (l.porCaja) {   // peso por caja: una caja más
       e.nCaj = (e.nCaj || 0) + 1;
       // Primera caja de la estiba: el embalaje sigue el que se usó antes con este producto (si hay); si no, el de esta caja
@@ -19681,7 +19748,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (!e.movs) e.movs = [];
     // Peso variable escrito a mano: el peso de la cava y el de la estiba van al rótulo
     if (l.pc != null) { e.pc = l.pc || 0; e.pe = +((e.pe || 0) + (l.pe || 0)).toFixed(3); }
-    e.movs.push({ c, kg, lote: l.lote, venc: l.venc, raw: l.raw || '', gs1: !!l.gs1, pe: l.pe || 0, pcj: l.porCaja ? 1 : 0 });
+    e.movs.push(Object.assign({ c, kg, lote: l.lote, venc: l.venc, raw: l.raw || '', gs1: !!l.gs1, pe: l.pe || 0, pcj: l.porCaja ? 1 : 0 }, sue ? { sue } : {}));
     rx.rep = l.manual ? { cajas: l.cajas, kg: l.kg || 0, pc: l.pc, pe: l.pe } : rx.rep;   // para «Repetir» lo mismo
     if (e.etq) e.cambio = true;   // ya tenía rótulo: hay que reimprimirlo
     if (loteNuevo && rxVencs(e).length > 1) e.vencRotulo = '';   // apareció otro vencimiento: se vuelve a preguntar al imprimir
@@ -19703,7 +19770,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       if (l.gs1) { const s = $('rxScan'); if (s) s.focus(); }   // escaneando: el lector queda listo para la siguiente
       return;
     }
-    rxMsg(`${nueva && rx.estibas.length > 1 ? '<b>Estiba nueva.</b> ' : ''}Estiba ${e.n}: ${c ? `+${rxN(c)} ${rxSuelto() ? 'und' : 'cj'}` : ''}${kg ? `${c ? ' · ' : ''}+${rxN(kg)} kg` : ''}${loteNuevo ? ` · <b>esta estiba ya tiene ${e.lotes.length} lotes${rxVencs(e).length > 1 ? ` y ${rxVencs(e).length} vencimientos` : ''}</b>` : ''}${e.etq ? ' · <b>el rótulo cambió: reimprímelo</b>' : ''}`, 'bien');
+    rxMsg(`${nueva && rx.estibas.length > 1 ? '<b>Estiba nueva.</b> ' : ''}Estiba ${e.n}: ${c ? `+${rxN(c)} ${rxSuelto() ? 'und' : 'cj'}` : ''}${sue ? ` + ${sue} sueltas` : ''}${kg ? `${c ? ' · ' : ''}+${rxN(kg)} kg` : ''}${loteNuevo ? ` · <b>esta estiba ya tiene ${e.lotes.length} lotes${rxVencs(e).length > 1 ? ` y ${rxVencs(e).length} vencimientos` : ''}</b>` : ''}${e.etq ? ' · <b>el rótulo cambió: reimprímelo</b>' : ''}`, 'bien');
     if (!(l.manual && rxSuelto())) { const s = $('rxScan'); if (s) s.focus(); }
   }
   // «Repetir»: vuelve a sumar lo último que se escribió a mano (ej. otra vez 10 cajas)
@@ -19746,6 +19813,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const lt = e.lotes.find(x => rxClave(x.lote, x.venc) === rxClave(m.lote, m.venc));
     if (lt) { lt.cajas = +(lt.cajas - m.c).toFixed(3); lt.kg = +(lt.kg - m.kg).toFixed(3); if (!(lt.cajas > 0) && !(lt.kg > 0.0001)) e.lotes.splice(e.lotes.indexOf(lt), 1); }
     e.cajas = +(e.cajas - m.c).toFixed(3); e.kg = +(e.kg - m.kg).toFixed(3);
+    if (m.sue > 0) { e.sue = Math.max(0, rxSue(e) - m.sue); if (lt) lt.sue = Math.max(0, rxSue(lt) - m.sue); }
     if (m.pcj) e.nCaj = Math.max(0, (e.nCaj || 0) - 1);   // peso por caja: una caja menos
     if (m.pe) e.pe = Math.max(0, +((e.pe || 0) - m.pe).toFixed(3));
     if (e.cajas < 0) e.cajas = 0; if (e.kg < 0.0001) e.kg = 0;
@@ -19932,7 +20000,7 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     const nc = R.suelto ? 1 : e.cajas, pc = R.suelto ? 0 : (e.pc || 0), pe = e.pe || 0;
     return R.tipo === 'PESO'
       ? Object.assign({ tipo: 'PESO', numCavas: nc, pesoCava: pc, pesoEstiba: pe, pesoBascula: +(e.kg + pe + pc * nc).toFixed(3) }, base)
-      : Object.assign({ tipo: 'NORMAL', cajas: R.suelto ? 1 : e.cajas, undXCaja: R.suelto ? e.cajas : R.undX }, base);
+      : Object.assign({ tipo: 'NORMAL', cajas: R.suelto ? 1 : e.cajas, undXCaja: R.suelto ? e.cajas : R.undX }, !R.suelto && rxSue(e) ? { sueltas: rxSue(e) } : {}, base);
   }
   // Número de estiba en el rótulo («ESTIBA 2»): solo cuando de este producto hay (o vienen) varias estibas en el recibo.
   // Cuenta también las que ya se guardaron antes en el recibo. 0 = el rótulo va sin número.
@@ -19971,8 +20039,8 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (e.cambio || e.vencImpreso !== rxVencRot(e)) {
       const r = await llamar('bdEditarEtiqueta', R.suelto && e.nCaj > 0
         ? { etiquetaId: e.etq, cajas: e.nCaj, total: +(R.tipo === 'PESO' ? e.kg : e.cajas).toFixed(3), undXCaja: '', embalaje: rxEmb(e), vencimiento: rxVencRot(e), motivo: 'Recibo: cambió la estiba (cajas, lotes o vencimiento)', usuario: ses.nombre }
-        : { etiquetaId: e.etq, cajas: R.suelto ? 1 : e.cajas, total: R.tipo === 'PESO' ? +e.kg.toFixed(3) : e.cajas * R.undX,
-        undXCaja: R.tipo === 'PESO' ? '' : R.suelto ? e.cajas : R.undX, vencimiento: rxVencRot(e), motivo: 'Recibo: cambió la estiba (cajas, lotes o vencimiento)', usuario: ses.nombre });
+        : { etiquetaId: e.etq, cajas: R.suelto ? 1 : e.cajas, total: R.tipo === 'PESO' ? +e.kg.toFixed(3) : R.suelto ? e.cajas * R.undX : e.cajas * R.undX + rxSue(e),
+        undXCaja: R.tipo === 'PESO' ? '' : R.suelto ? e.cajas : R.undX, ...(R.tipo !== 'PESO' && !R.suelto ? { sueltas: rxSue(e) } : {}), vencimiento: rxVencRot(e), motivo: 'Recibo: cambió la estiba (cajas, lotes o vencimiento)', usuario: ses.nombre });
       e.cambio = false; e.vencImpreso = rxVencRot(e); guardar();
       return r;
     }
@@ -20054,13 +20122,15 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
     if (edit.length) rec = await llamar('bdSoltarRecibido', { recepcionId: rec.id, ids: edit });
     const p = prodDe(R.codigo);
     if (p && R.tipo === 'NORMAL' && R.undX && !R.suelto) p.undPorCaja = R.undX;
-    const cant = l => R.tipo === 'PESO' ? +l.kg.toFixed(3) : R.unidad === 'UND' ? l.cajas * R.undX : l.cajas;
+    // Caja / cava con unidades sueltas: se guarda en unidades (cajas × und por caja + sueltas), sin cajas con decimales
+    if (R.tipo !== 'PESO' && !R.suelto && ests.some(e => rxSue(e))) R = Object.assign({}, R, { unidad: 'UND' });
+    const cant = l => R.tipo === 'PESO' ? +l.kg.toFixed(3) : R.unidad === 'UND' ? l.cajas * R.undX + (R.suelto ? 0 : rxSue(l)) : l.cajas;
     const grupos = {};
     ests.forEach(e => e.lotes.forEach(l => {
       const k = rxClave(l.lote, l.venc), g = grupos[k] || (grupos[k] = { lote: l.lote, vencimiento: l.venc, partes: [], etiquetas: [], cantidad: 0 });
       const mixta = e.lotes.length > 1, sue = !!R.suelto;   // suelto: 1 en cajas (peso: los kg; unidades: la cantidad)
       const pc = sue ? 0 : (e.pc || 0), pe = e.lotes.indexOf(l) === 0 ? (e.pe || 0) : 0, nc = sue ? 1 : l.cajas;   // la estiba se pesa una vez: va con el primer lote
-      g.partes.push(Object.assign(R.tipo === 'PESO' ? { pc, nc, pe, pb: +(l.kg + pe + pc * nc).toFixed(3), neto: +l.kg.toFixed(3) } : sue ? { cajas: 1, und: l.cajas } : { cajas: l.cajas, und: R.undX },
+      g.partes.push(Object.assign(R.tipo === 'PESO' ? { pc, nc, pe, pb: +(l.kg + pe + pc * nc).toFixed(3), neto: +l.kg.toFixed(3) } : sue ? { cajas: 1, und: l.cajas } : Object.assign({ cajas: l.cajas, und: R.undX }, rxSue(l) ? { sueltas: rxSue(l) } : {}),
         { lote: l.lote, venc: l.venc, estiba: e.n, etiqueta: e.etq, mixta, vencRotulo: rxVencRot(e), lecturas: (e.lecturas || []).length }, sue ? { suelto: true } : {},
         e.nCaj > 0 ? { nCajEst: e.nCaj, emb: rxEmb(e) } : {}));   // peso por caja: para poder volver a abrirlo y editarlo
       if (g.etiquetas.indexOf(e.etq) < 0) g.etiquetas.push(e.etq);
@@ -20127,9 +20197,11 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
       if (!lt) { lt = { lote: pt.lote, venc: pt.venc, cajas: 0, kg: 0 }; e.lotes.push(lt); }
       lt.cajas = +(lt.cajas + c).toFixed(3); lt.kg = +(lt.kg + kg).toFixed(3);
       e.cajas = +(e.cajas + c).toFixed(3); e.kg = +(e.kg + kg).toFixed(3);
+      const su = !peso && !sue ? Math.max(0, Math.round(Number(pt.sueltas) || 0)) : 0;
+      if (su) { lt.sue = rxSue(lt) + su; e.sue = rxSue(e) + su; }
       if (pt.pc) e.pc = Number(pt.pc) || 0; if (pt.pe) e.pe = +(e.pe + (Number(pt.pe) || 0)).toFixed(3);
       if (pt.nCajEst) { e.nCaj = Number(pt.nCajEst); if (pt.emb) e.emb = Number(pt.emb); }
-      e.movs.push({ c, kg, lote: pt.lote, venc: pt.venc, raw: '', gs1: false, pe: Number(pt.pe) || 0 });
+      e.movs.push(Object.assign({ c, kg, lote: pt.lote, venc: pt.venc, raw: '', gs1: false, pe: Number(pt.pe) || 0 }, su ? { sue: su } : {}));
     });
     R.estibas = Object.values(porEst).sort((a, b) => a.orden - b.orden);
     R.estibas.forEach((e, k) => { e.n = k + 1; e.vencImpreso = rxVencRot(e); delete e.orden; });
