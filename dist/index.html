@@ -101,9 +101,6 @@
   .bg-dif { color: var(--txt-naranja); font-weight: 700; }
   .bg-tabla tr.bg-sede td { background: var(--seg); border-top: 0; padding-top: 4px; padding-bottom: 4px; }
   .error { color: var(--txt-rojo); font-size: 14px; margin: 8px 0 0; }
-  /* Ubicación que no existe: el campo en rojo y el aviso debajo, mientras se escribe */
-  .campo.campo-mal { border-color: var(--txt-rojo) !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--txt-rojo) 25%, transparent); }
-  .ubic-aviso { display: block; font-weight: 600; margin-top: 4px; }
   .cargando { padding: 60px 20px; text-align: center; color: var(--muted); }
   .punto { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
   .link { background: none; border: none; color: var(--pri); font-size: 14px; font-weight: 600; padding: 8px 0; }
@@ -317,12 +314,6 @@
     #print.modo-etq .etq { padding: 2mm; }
     #print.modo-etq .etq span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #print.modo-etq .etq svg { width: auto; max-width: 100%; height: var(--alto-cb, 22mm); }
-    /* Etiquetas de ubicación (plano, «Con niveles» y Configuración): pequeñas, 2 por fila para ahorrar papel */
-    #print.modo-ubic { display: grid !important; grid-template-columns: repeat(2, 1fr); gap: 3mm 4mm; color: #000; background: #FFF; font-family: 'IBM Plex Sans', Arial, sans-serif; }
-    #print.modo-ubic .etq-u { border: 1px solid #000; border-radius: 4px; padding: 2mm; break-inside: avoid; page-break-inside: avoid; display: flex; flex-direction: column; align-items: center; gap: 1mm; overflow: hidden; }
-    #print.modo-ubic .etq-u b { font-size: 13pt; }
-    #print.modo-ubic .etq-u span { font-size: 9pt; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #print.modo-ubic .etq-u svg { width: auto; max-width: 100%; height: var(--alto-cb, 16mm); }
     body { background: #FFFFFF !important; }
     #print.modo-rotulo { display: block !important; }
     .rotulo { border: 2px solid #000; color: #000; font-family: Arial, Helvetica, sans-serif; display: flex; flex-direction: column; }
@@ -365,14 +356,6 @@
     .rt2-rec { font-size: 2.9em; font-weight: 800; line-height: 1.1; white-space: nowrap; }
     .rt2-peq { font-size: 1.9em; font-weight: 800; }
     .rt2-pie .rt2-tit { font-size: 1.1em; }
-    /* Etiquetas de producto: carta vertical, 2 × 5 por hoja (100 × 50 mm) */
-    #print.modo-etq { display: block !important; }
-    .etq-hoja { width: 204mm; display: grid; grid-template-columns: 100mm 100mm; grid-auto-rows: 50mm; gap: 3mm 4mm; break-after: page; page-break-after: always; color: #000; font-family: Arial, Helvetica, sans-serif; }
-    .etq-hoja:last-child { break-after: auto; page-break-after: auto; }
-    .etq { box-sizing: border-box; border: .7mm solid #000; padding: 2.5mm 3.5mm; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
-    .etq-nom { font-weight: 700; text-align: center; line-height: 1.08; overflow-wrap: anywhere; }
-    .etq-atl { align-self: center; border: .6mm solid #000; padding: .6mm 3mm; font-weight: 800; font-size: 15pt; letter-spacing: .02em; white-space: nowrap; }
-    .etq-pie { display: flex; justify-content: space-between; gap: 3mm; font-size: 11pt; font-weight: 700; }
     /* Rótulos de conteo: carta horizontal, en negro. Arriba queda libre para la cinta del estante */
     #print.modo-conteo { display: block !important; }
     .rcx-hoja { width: 262mm; height: 198mm; box-sizing: border-box; color: #000; font-family: Arial, Helvetica, sans-serif; break-after: page; page-break-after: always; overflow: hidden; display: flex; flex-direction: column; }
@@ -393,11 +376,6 @@
     .rcx-ind .rcx-atl { font-size: 34pt; margin-top: 3mm; }
     .rcx-ind .rcx-cuadro { height: 104mm; }
     .rcx-ind .rcx-pie { font-size: 20pt; }
-    .rcx-ind .rcx-ubic { margin-top: -3mm; margin-bottom: 4mm; padding-bottom: 3mm; }
-    .rcx-ind .rcx-ubic b { font-size: 30pt; }
-    .rcx-ind .rcx-ubic .rcx-cb { width: 110mm; height: 15mm; }
-    .rcx-ind.con-ubic .rcx-cbcaja .rcx-cb { height: 50mm; }
-    .rcx-ind.con-ubic .rcx-cuadro { height: 80mm; }
     /* Lista: 6 filas; el cuadro un poco más grande que el código de barras */
     .rcx-lista { padding: 0 6mm 3mm; }
     .rcx-ubic { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 6mm; border-bottom: .8mm solid #000; padding-bottom: 2mm; margin-bottom: 1mm; }
@@ -550,7 +528,6 @@
   .lugar-chip.e2-vencido { border-left-color: var(--vencido); }
 
   /* ---------- Rotación ---------- */
-  .pv-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; border-radius: 8px; background: var(--fondo2, #f6f7f9); color: inherit; }
   .alerta-fefo { padding: 12px; border-radius: 10px; background: var(--sal-bg); color: var(--sal-tx); border: 1px solid var(--sal-bd); font-size: 14px; line-height: 1.45; }
   .alerta-fefo .lbl, .alerta-fefo .campo { display: block; width: 100%; }
   .alerta-fefo .campo { color: var(--txt); }
@@ -610,6 +587,12 @@
   /* Cíclico */
   .seg.seg-c { display: inline-flex; flex-wrap: wrap; width: auto; max-width: 100%; }
   .seg.seg-c button { padding: 0 14px; height: 40px; white-space: nowrap; font-size: 14px; }
+  /* En celular y radiofrecuencia: si las opciones no caben en una línea pasan a la siguiente dentro de una caja pareja
+     (no una píldora deformada), y cada fila se reparte el ancho */
+  @media (max-width: 640px) {
+    .seg.seg-c { border-radius: 14px; }
+    .seg.seg-c button { flex: 1 1 auto; border-radius: 10px; padding: 0 10px; font-size: 13px; }
+  }
   .cic-filtros { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
   .cic-filtros .inv-buscar { flex: 1 1 240px; }
   .cic-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
@@ -856,7 +839,6 @@
   .fecha-caja { position: relative; display: block; }
   .fecha-caja .fecha-txt { width: 100%; padding-right: 44px; letter-spacing: .02em; }
   .fecha-txt.fecha-mal { border-color: #C62828; box-shadow: 0 0 0 3px rgba(198, 40, 40, .12); }
-  input.cant-larga { border-color: #C62828; box-shadow: 0 0 0 3px rgba(198, 40, 40, .18); }
   .fecha-cal { position: absolute; top: 0; right: 0; bottom: 0; width: 44px; display: flex; }
   .fecha-cal .btn { width: 100%; height: 100%; min-height: 0; padding: 0; border: none; background: transparent; color: var(--pri); display: inline-flex; align-items: center; justify-content: center; box-shadow: none; }
   .fecha-cal .fecha-nativa { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; padding: 0; border: 0; min-height: 0; z-index: 1; }
@@ -1561,6 +1543,10 @@
     .cf-tabla td.num { font-size: 16px; text-align: left; }
     .cp-tabla td[data-l=""] { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
     .cp-tabla td[data-l=""] .cp-ok { flex: 1; }
+    /* Botones de ver y corregir: su casilla ocupa lo que necesitan (antes medía 40px y se salían de la tarjeta) */
+    .cp-tabla td.ec-td { width: auto; }
+    .cf-tabla td.ec-td { grid-column: auto; justify-content: flex-end; align-self: end; }
+    .cf-tabla td[data-l="Contó"] { align-self: end; }
     .cp-pasillos { grid-template-columns: repeat(2, 1fr); }
     /* Revisar aéreo: la cantidad ocupa el renglón de las cantidades */
     .ae-tabla td[data-l="Cantidad"] { order: 3; grid-column: span 2; }
@@ -1783,11 +1769,6 @@
   .nr-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px; align-items: start; }
   .nr-subir { border: 2px dashed var(--borde2); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: var(--seg); cursor: pointer; color: var(--oro-tx); }
   .nr-subir b { color: var(--txt); font-size: 14px; }
-  .nr-subir-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .nr-subir-dos.una { grid-template-columns: 1fr; }
-  .nr-subir-dos .nr-subir { justify-content: center; min-height: 112px; }
-  .nr-subir svg { flex-shrink: 0; }
-  @media (max-width: 420px) { .nr-subir-dos { grid-template-columns: 1fr; } .nr-subir-dos .nr-subir { min-height: 0; padding: 12px; } }
   .nr-arch { display: flex; align-items: center; gap: 10px; border: 1px solid var(--borde); border-radius: 14px; padding: 8px 12px; }
   .nr-ext { width: 34px; height: 34px; border-radius: 9px; background: var(--sal-bg); color: var(--sal-tx); font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
   .nr-prev { border: 1px solid var(--borde); border-radius: 16px; padding: 12px 14px; min-width: 0; }
@@ -1842,11 +1823,6 @@
   .rx-lbl { font-size: 11px; font-weight: 800; letter-spacing: .12em; color: var(--oro-tx); text-transform: uppercase; }
   .rx-prod { font-size: 17px; }
   .rx-leido { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
-  .rx-emb { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted, #666); }
-  .rx-emb .campo { width: 84px; min-height: 0; padding: 6px 8px; font-size: 15px; font-weight: 800; text-align: center; }
-  .rx-movs-ed { font-size: 16px; line-height: 1; }
-  .rx-mov-in { width: 110px; min-height: 0; padding: 6px 8px; font-weight: 800; }
-  .rx-otro { display: flex; flex-direction: column; background: var(--seg); border-radius: 12px; padding: 10px 12px; }
   .rx-leido > span:not(.rx-tag) { background: var(--seg); border-radius: 12px; padding: 6px 10px; display: flex; flex-direction: column; min-width: 90px; }
   .rx-tag { align-self: center; background: var(--oro-suave); color: var(--oro-tx); font-size: 11px; font-weight: 800; border-radius: 999px; padding: 4px 10px; }
   /* Lote, vencimiento y la cámara para leerlos de una foto */
@@ -2044,7 +2020,7 @@
     .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-fs88LSdP.js"></script>
+  <script type="module" crossorigin src="./assets/index-BQe3dtqU.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>
