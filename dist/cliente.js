@@ -1963,7 +1963,7 @@
     if (!tabs.some(t => t[0] === rcTab)) rcTab = tabs.length ? tabs[0][0] : 'recibir';
     return `<div class="col gap12">
       <div class="tabs">${tabs.map(([k, , t]) => `<button class="tab ${rcTab === k ? 'on' : ''}" onclick="rcTab='${k}'; pintarApp()">${t}</button>`).join('')}</div>
-      ${rcTab === 'calidad' || rcTab === 'inventario' ? vistaCalidad() : rcAct ? detalleRecepcion() : listaRecepciones()}
+      ${rcTab === 'calidad' ? calidadPartes() : rcTab === 'inventario' ? vistaCalidad() : rcAct ? detalleRecepcion() : listaRecepciones()}
     </div>`;
   }
 
@@ -21681,3 +21681,494 @@ ${hojas.map((h, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Con
           </tbody></table></div>${pg.barra}` : '<p class="muted">Sin actividad con ese filtro.</p>'}
       </div></div>`;
   }
+  /* ================= CALIDAD → REVISIÓN: registro de limpieza y desinfección de instalaciones y equipos =================
+     Como la hoja CLD-FO-LD-001: por área, cada instalación o equipo con su frecuencia; cada día se marca C (cumple) o NC (no cumple).
+     Lo ve y lo usa quien tiene el permiso de Calidad. El Excel, con «Descargar Excel» de Calidad (cal_excel). */
+  let calSub = 'recibido';   // Calidad: 'recibido' (lo de siempre) o 'revision'
+  function calidadPartes() {
+    return `<div class="seg seg-c rv-partes" role="group" aria-label="Calidad">
+        ${[['recibido', 'Recibido'], ['revision', 'Revisión']].map(([k, t]) => `<button class="${calSub === k ? 'on' : ''}" onclick="calSub='${k}'; pintarApp()">${t}</button>`).join('')}</div>
+      ${calSub === 'revision' ? vistaRevision() : vistaCalidad()}`;
+  }
+
+  const RV_FREC = ['DIARIO', 'SEMANAL', 'QUINCENAL', 'MENSUAL', 'TRIMESTRAL', 'SEMESTRAL', 'ANUAL'];
+  const RV_DIAS = ['L', 'MA', 'MI', 'J', 'V', 'S', 'D'];
+  // La hoja de siempre (CLD-FO-LD-001, sede Barranquilla): para empezar de una
+  const RV_HOJA = [
+    ['RECEPCIÓN DE MATERIA PRIMA Y ÁREA DE DESPACHO', [[1, 'PISO', 'DIARIO'], [2, 'PAREDES', 'SEMANAL'], [3, 'COLUMNAS LIMPIAS INTERNA Y EXTERNAMENTE', 'SEMANAL'],
+      [4, 'ESTIBAS', 'SEMANAL'], [5, 'TECHO', 'MENSUAL'], [6, 'DESINFECCIÓN DE AMBIENTES CON PRODUCTOS QUÍMICOS', 'DIARIO'], [7, 'BÁSCULA', 'DIARIO'], [8, 'PUERTAS DE ACCESOS', 'SEMANAL']]],
+    ['CAVA CONGELACIÓN', [[1, 'PUERTAS', 'SEMANAL'], [2, 'PISO', 'SEMESTRAL'], [3, 'PAREDES', 'SEMESTRAL'], [4, 'ESTIBAS', 'SEMANAL'],
+      [5, 'PRODUCTOS ORDENADOS Y POR REFERENCIA', 'DIARIO'], [6, 'RESIDUOS EN EL PISO', 'DIARIO'], [7, 'ESTANTERÍAS', 'SEMESTRAL'],
+      [8, 'CAJAS CON PRODUCTO SELLADAS Y EN BUEN ESTADO', 'DIARIO'], [9, 'SIN ACUMULACIÓN DE HIELO EN ESQUINAS', 'DIARIO']]],
+    ['PRE-CAVA REFRIGERACIÓN', [[1, 'PUERTA', 'SEMANAL'], [2, 'PISO', 'SEMANAL'], [3, 'PAREDES', 'SEMANAL'], [4, 'RESIDUOS EN EL PISO', 'DIARIO']]]];
+
+  let rv = null;   // { sede, items, regs, verifs, desde, hasta (lo cargado), error }
+  let rvF = { ver: 'registrar', fecha: '', area: '', semana: '', desde: '', hasta: '', fArea: '', fRes: '', fFrec: '', fResp: '', q: '' };
+  let rvMarcas = {};   // fecha|itemId → { r: 'C'|'NC', obs } (lo marcado sin guardar)
+
+  /* ----- Fechas ----- */
+  const rvD = iso => new Date(iso + 'T12:00:00');
+  const rvSuma = (iso, n) => { const d = rvD(iso); d.setDate(d.getDate() + n); return isoDe(d); };
+  const rvLunes = iso => { const d = rvD(iso), w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return isoDe(d); };
+  const rvDia = iso => (rvD(iso).getDay() + 6) % 7;   // 0 = lunes … 6 = domingo
+  const rvFinMes = (y, m) => isoDe(new Date(y, m + 1, 0, 12));
+  // El periodo en que toca hacerlo una vez, según la frecuencia: [inicio, fin]
+  function rvPeriodo(frec, iso) {
+    const d = rvD(iso), y = d.getFullYear(), m = d.getMonth(), p = (mm, dd) => `${y}-${String(mm + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    if (frec === 'DIARIO') return [iso, iso];
+    if (frec === 'SEMANAL') { const l = rvLunes(iso); return [l, rvSuma(l, 6)]; }
+    if (frec === 'QUINCENAL') return d.getDate() <= 15 ? [p(m, 1), p(m, 15)] : [p(m, 16), rvFinMes(y, m)];
+    if (frec === 'MENSUAL') return [p(m, 1), rvFinMes(y, m)];
+    if (frec === 'TRIMESTRAL') { const t = m - m % 3; return [p(t, 1), rvFinMes(y, t + 2)]; }
+    if (frec === 'SEMESTRAL') return m < 6 ? [p(0, 1), p(5, 30)] : [p(6, 1), p(11, 31)];
+    return [p(0, 1), p(11, 31)];
+  }
+  const RV_FREC_TXT = { DIARIO: 'hoy', SEMANAL: 'esta semana', QUINCENAL: 'esta quincena', MENSUAL: 'este mes', TRIMESTRAL: 'este trimestre', SEMESTRAL: 'este semestre', ANUAL: 'este año' };
+
+  /* ----- Datos ----- */
+  const rvSede = () => (rv && rv.sede) || ses.sedeId;
+  function rvCargar(sede) {
+    const hoy = hoyISO(), sid = sede || rvSede();
+    if (!rvF.fecha) rvF.fecha = hoy;
+    if (!rvF.semana) rvF.semana = rvLunes(hoy);
+    if (!rvF.hasta) rvF.hasta = hoy;
+    if (!rvF.desde) rvF.desde = rvLunes(hoy);
+    // Se trae desde el inicio del año (para saber si lo semestral o anual ya se hizo) o desde antes si se filtra antes
+    const desde = [`${hoy.slice(0, 4)}-01-01`, rvF.desde, rvF.semana, rvF.fecha].sort()[0];
+    const hasta = [hoy, rvF.hasta, rvSuma(rvF.semana, 6)].sort().pop();
+    rv = { sede: sid, cargando: true, desde, hasta };
+    Promise.all([llamar('bdRevItems', { sedeId: sid, todos: true }), llamar('bdRevRegistros', { sedeId: sid, desde, hasta }),
+      llamar('bdRevVerificaciones', { sedeId: sid, desde: rvLunes(desde), hasta })])
+      .then(([items, regs, verifs]) => { rv = { sede: sid, items, regs, verifs, desde, hasta }; rvIndice(); if (vista === 'recibidor' && calSub === 'revision') pintarApp(); })
+      .catch(e => { rv = { sede: sid, error: textoUsuario(e.message), desde, hasta }; if (vista === 'recibidor' && calSub === 'revision') pintarApp(); });
+  }
+  // Si lo que se pide se sale de lo cargado, se vuelve a traer
+  const rvCubre = (a, b) => rv && !rv.cargando && rv.desde <= a && rv.hasta >= b;
+  function rvIndice() {
+    // Áreas en el orden en que se crearon (como en la hoja) y dentro de cada una por N°
+    const pri = {}; rv.items.forEach(i => { const c = i.creadoEn || ''; if (pri[i.area] === undefined || c < pri[i.area]) pri[i.area] = c; });
+    rv.items.sort((a, b) => (pri[a.area] || '').localeCompare(pri[b.area] || '') || a.area.localeCompare(b.area) || (a.numero || 999) - (b.numero || 999) || a.orden - b.orden);
+    rv.porId = {}; rv.items.forEach(i => { rv.porId[i.id] = i; });
+    rv.porItem = {}; rv.regs.forEach(r => { (rv.porItem[r.itemId] = rv.porItem[r.itemId] || []).push(r); });
+    rv.porDia = {}; rv.regs.forEach(r => { rv.porDia[r.itemId + '|' + r.fecha] = r; });
+  }
+  const rvActivos = () => rv.items.filter(i => i.activo);
+  const rvAreas = () => [...new Set(rvActivos().map(i => i.area))];
+  const rvHechoEn = (itemId, a, b) => (rv.porItem[itemId] || []).find(r => r.fecha >= a && r.fecha <= b);
+  // ¿Le toca ese día? Lo diario: de lunes a sábado. Lo demás: si no se ha hecho en su periodo (o se hizo ese mismo día)
+  function rvToca(it, iso) {
+    if (it.frecuencia === 'DIARIO') return rvDia(iso) < 6 || !!rv.porDia[it.id + '|' + iso];
+    const [a, b] = rvPeriodo(it.frecuencia, iso), h = rvHechoEn(it.id, a, b);
+    return !h || h.fecha === iso;
+  }
+
+  /* ----- Pantalla ----- */
+  function vistaRevision() {
+    if (!puede('calidad')) return '<p class="muted">No tienes permiso para ver Calidad.</p>';
+    if (!rv || (rv.sede !== rvSede() && !rv.cargando)) { rvCargar(); }
+    if (!rv || rv.cargando) return '<div class="cargando">Cargando la revisión…</div>';
+    if (rv.error) return `<div class="card col gap8"><p class="error">${esc(rv.error)}</p><button class="btn btn-sec" onclick="rv=null; pintarApp()">Intentar otra vez</button></div>`;
+    const sedes = (ini.sedes || []);
+    return `<div class="fila-sb wrap-f gap8"><span class="h2">Revisión de limpieza y desinfección ${ayudaHtml('Registro de limpieza y desinfección de instalaciones y equipos (CLD-FO-LD-001). Cada día se marca lo revisado en cada área: C si cumple, NC si no cumple (con la observación). Lo diario cuenta de lunes a sábado; lo semanal, mensual o semestral basta con una vez en su periodo.')}</span>
+        <span class="fila gap8 wrap-f">${puede('cal_excel') ? '<button class="btn btn-sec" onclick="rvDescargar()">Descargar Excel</button>' : ''}
+          <button class="btn btn-sec" onclick="rvAreasModal()">Áreas e instalaciones</button></span></div>
+      ${sedes.length > 1 ? `<div class="filtros"><div style="max-width:260px"><label class="lbl" for="rvSede">Sede</label><select id="rvSede" class="campo" onchange="rvMarcas = {}; rvCargar(this.value); pintarApp()">
+        ${sedes.map(s => `<option value="${esc(s.id)}" ${s.id === rv.sede ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('')}</select></div></div>` : ''}
+      ${!rvActivos().length ? rvVacioHtml() : `
+      <div class="seg seg-c" role="group" aria-label="Ver">${[['registrar', 'Registrar'], ['semana', 'Semana'], ['tabla', 'Registros']].map(([k, t]) =>
+        `<button class="${rvF.ver === k ? 'on' : ''}" onclick="rvF.ver='${k}'; pintarApp()">${t}</button>`).join('')}</div>
+      <div id="rvCaja">${rvF.ver === 'semana' ? rvSemanaHtml() : rvF.ver === 'tabla' ? rvTablaHtml() : rvRegistrarHtml()}</div>`}`;
+  }
+  function rvVacioHtml() {
+    return `<div class="card col gap8"><span class="h3">Todavía no hay áreas en esta sede</span>
+      <span class="muted small">Carga las áreas con lo que se revisa en cada una. Puedes empezar con la hoja de siempre y después cambiarla.</span>
+      <div class="fila gap8 wrap-f"><button class="btn btn-pri" onclick="rvUsarHoja(this)">Usar la hoja CLD-FO-LD-001 (3 áreas)</button>
+        <button class="btn btn-sec" onclick="rvAreasModal()">Cargar con Excel o a mano</button></div></div>`;
+  }
+
+  /* ----- Registrar (rápido, pensado para el celular): primero el área, después sus instalaciones -----
+     El responsable es siempre quien entró a la app. */
+  function rvRegistrarHtml() {
+    const areas = rvAreas(), hoy = hoyISO(), fecha = rvF.fecha;
+    if (rvF.area && !areas.includes(rvF.area)) rvF.area = '';
+    const faltaEn = a => rvActivos().filter(i => i.area === a && rvToca(i, fecha) && !rv.porDia[i.id + '|' + fecha]).length;
+    const sinGuardarEn = a => rvActivos().filter(i => i.area === a && rvMarcas[fecha + '|' + i.id]).length;
+    const cab = `<div class="fila-sb wrap-f gap8">
+        <div style="max-width:200px"><label class="lbl" for="rvFecha">Fecha</label><input id="rvFecha" type="date" class="campo" max="${hoy}" value="${fecha}" onchange="rvF.fecha = this.value || hoyISO(); rvAsegurar(rvF.fecha, rvF.fecha)"></div>
+        <span class="small"><span class="muted">Responsable:</span> <b>${esc(ses.nombre || '')}</b></span></div>`;
+    // 1) Escoger el área
+    if (!rvF.area) {
+      return `<div class="card col gap12">${cab}
+        <span class="lbl">¿Qué área vas a registrar?</span>
+        <div class="rv-areas">${areas.map(a => { const f = faltaEn(a), sg = sinGuardarEn(a); return `<button class="rv-area-btn" onclick="rvF.area = this.dataset.a; rvRepintar(); window.scrollTo(0, 0)" data-a="${esc(a)}">
+          <b>${esc(a)}</b><span class="small">${sg ? `<span class="tag amar">${sg} sin guardar</span> ` : ''}${f ? `Faltan <b>${f}</b>` : '<span class="txt-verde">✓ Al día</span>'}</span></button>`; }).join('')}</div>
+      </div>`;
+    }
+    // 2) Las instalaciones del área
+    const lista = rvActivos().filter(i => i.area === rvF.area), sinGuardar = sinGuardarEn(rvF.area), falta = faltaEn(rvF.area);
+    return `<div class="card col gap12">${cab}
+      <div class="fila gap8" style="align-items:center"><button class="btn btn-sec btn-mini" onclick="rvF.area = ''; rvRepintar()">‹ Áreas</button><span class="rv-area" style="border:0;padding:0">${esc(rvF.area)}</span></div>
+      <div class="fila-sb wrap-f gap8"><span class="small">${falta ? `Faltan <b>${falta}</b> el ${fCorta(fecha)}` : `<span class="txt-verde">✓ Todo registrado el ${fCorta(fecha)}</span>`}</span>
+        ${falta ? '<button class="btn btn-ent btn-mini" onclick="rvTodoCumple()">✓ Todo cumple</button>' : ''}</div>
+      <div class="col gap6">${lista.map(rvFilaHtml).join('')}</div>
+      <div class="rv-guardar"><span class="small">${sinGuardar ? `<b>${sinGuardar}</b> sin guardar · <button class="link small" onclick="rvLimpiarMarcas()">borrar</button>` : 'Marca C o NC'}</span>
+        <button id="rvOk" class="btn btn-pri" ${sinGuardar ? '' : 'disabled'} onclick="rvGuardar()">Guardar${sinGuardar ? ` (${sinGuardar})` : ''}</button></div>
+      <p id="rvErr" class="error" hidden></p>
+    </div>`;
+  }
+  function rvFilaHtml(it) {
+    const fecha = rvF.fecha, k = fecha + '|' + it.id, m = rvMarcas[k], g = rv.porDia[it.id + '|' + fecha], r = m ? m.r : g ? g.resultado : '';
+    const toca = rvToca(it, fecha);
+    let est = '';
+    if (m) est = '<span class="tag amar">Sin guardar</span>';
+    else if (g) est = '<span class="muted small">✓ Guardado</span>';
+    else if (!toca) {
+      const [a, b] = rvPeriodo(it.frecuencia, fecha), h = it.frecuencia === 'DIARIO' ? null : rvHechoEn(it.id, a, b);
+      est = `<span class="muted small">${h ? `Ya se hizo ${RV_FREC_TXT[it.frecuencia]} (${fCorta(h.fecha)})` : 'Domingo: no toca'}</span>`;
+    }
+    const obs = m ? m.obs : g ? g.observacion : '';
+    return `<div class="rv-fila ${toca || g || m ? '' : 'rv-no'}">
+      <span class="col" style="min-width:0;flex:1"><b class="small">${it.numero ? it.numero + '. ' : ''}${esc(it.nombre)}</b>
+        <span class="fila gap4 wrap-f"><span class="tag">${esc(it.frecuencia.toLowerCase())}</span>${est}</span></span>
+      <span class="rv-cn" role="group" aria-label="${esc(it.nombre)}">
+        <button class="${r === 'C' ? 'on-c' : ''}" aria-pressed="${r === 'C'}" onclick="rvMarcar('${it.id}', 'C')">C</button>
+        <button class="${r === 'NC' ? 'on-nc' : ''}" aria-pressed="${r === 'NC'}" onclick="rvMarcar('${it.id}', 'NC')">NC</button></span>
+      ${r === 'NC' ? `<input class="campo rv-obs" placeholder="¿Qué no cumple? (obligatorio)" value="${esc(obs)}" oninput="rvObs('${it.id}', this.value)" ${m ? '' : 'readonly onfocus="rvEditarGuardado(\'' + it.id + '\')"'}>`
+        : g && g.observacion ? `<span class="muted small rv-obs">${esc(g.observacion)}</span>` : ''}
+    </div>`;
+  }
+  function rvRepintar() { if ($('rvCaja')) $('rvCaja').innerHTML = rvF.ver === 'semana' ? rvSemanaHtml() : rvF.ver === 'tabla' ? rvTablaHtml() : rvRegistrarHtml(); }
+  // Marcar (o cambiar lo ya guardado). Tocar otra vez el mismo quita la marca
+  function rvMarcar(id, r) {
+    const k = rvF.fecha + '|' + id, m = rvMarcas[k], g = rv.porDia[id + '|' + rvF.fecha];
+    if (m && m.r === r) delete rvMarcas[k];
+    else if (!m && g && g.resultado === r) return;
+    else rvMarcas[k] = { r, obs: m ? m.obs : g && g.resultado === r ? g.observacion : '' };
+    rvRepintar();
+    if (r === 'NC' && rvMarcas[k]) setTimeout(() => { const i = [...document.querySelectorAll('.rv-obs')].find(x => (x.getAttribute('oninput') || '').includes(id)); if (i) i.focus(); }, 30);
+  }
+  function rvEditarGuardado(id) { const g = rv.porDia[id + '|' + rvF.fecha]; if (g) { rvMarcas[rvF.fecha + '|' + id] = { r: g.resultado, obs: g.observacion }; rvRepintar(); } }
+  function rvObs(id, v) { const m = rvMarcas[rvF.fecha + '|' + id]; if (m) m.obs = v; }
+  function rvTodoCumple() {
+    let n = 0;
+    rvActivos().filter(i => i.area === rvF.area && rvToca(i, rvF.fecha) && !rv.porDia[i.id + '|' + rvF.fecha] && !rvMarcas[rvF.fecha + '|' + i.id])
+      .forEach(i => { rvMarcas[rvF.fecha + '|' + i.id] = { r: 'C', obs: '' }; n++; });
+    toast(n ? `Se marcaron ${n} con C. Cambia a NC lo que no cumpla y toca «Guardar».` : 'No hay nada pendiente por marcar.', n ? 'ok' : '');
+    rvRepintar();
+  }
+  function rvLimpiarMarcas() { rvActivos().filter(i => i.area === rvF.area).forEach(i => delete rvMarcas[rvF.fecha + '|' + i.id]); rvRepintar(); }
+  function rvGuardar() {
+    const pref = rvF.fecha + '|', delArea = new Set(rvActivos().filter(i => i.area === rvF.area).map(i => pref + i.id));
+    const marcas = Object.keys(rvMarcas).filter(k => delArea.has(k)).map(k => ({ itemId: k.slice(pref.length), resultado: rvMarcas[k].r, observacion: (rvMarcas[k].obs || '').trim() }));
+    const err = t => { const e = $('rvErr'); if (e) { e.textContent = t; e.hidden = false; } };
+    const sinObs = marcas.filter(m => m.resultado === 'NC' && !m.observacion);
+    if (sinObs.length) return err(`Escribe qué no cumple en: ${sinObs.map(m => rv.porId[m.itemId].nombre).join(', ')}.`);
+    const b = $('rvOk'); b.disabled = true; b.textContent = 'Guardando…';
+    llamar('bdRevMarcar', { sedeId: rv.sede, fecha: rvF.fecha, marcas, responsable: ses.nombre, usuario: ses.nombre })
+      .then(r => {
+        marcas.forEach(m => delete rvMarcas[pref + m.itemId]);
+        pitido(); toast(`Guardado: ${r.guardados} de ${rvF.area} (${fCorta(rvF.fecha)})`, 'ok');
+        return rvRecargarRegs();
+      })
+      .catch(e => { b.disabled = false; b.textContent = 'Guardar'; err(textoUsuario(e.message)); });
+  }
+  // Trae otra vez lo registrado (lo cargado) sin perder lo que se está viendo
+  function rvRecargarRegs() {
+    return Promise.all([llamar('bdRevRegistros', { sedeId: rv.sede, desde: rv.desde, hasta: rv.hasta }), llamar('bdRevVerificaciones', { sedeId: rv.sede, desde: rvLunes(rv.desde), hasta: rv.hasta })])
+      .then(([regs, verifs]) => { rv.regs = regs; rv.verifs = verifs; rvIndice(); pintarApp(); });
+  }
+  // Si se escoge una fecha fuera de lo cargado, se trae
+  function rvAsegurar(a, b) { if (rvCubre(a, b)) return rvRepintar(); rvCargar(rv.sede); pintarApp(); }
+
+  /* ----- Semana (como la hoja) ----- */
+  function rvSemanaDatos(lunes, area) {
+    const hoy = hoyISO(), dias = RV_DIAS.map((_, i) => rvSuma(lunes, i)), dom = dias[6];
+    return rvAreas().filter(a => !area || a === area).map(a => {
+      const its = rvActivos().filter(i => i.area === a);
+      let esperados = 0, cumple = 0;
+      const filas = its.map(it => {
+        const cel = dias.map(d => rv.porDia[it.id + '|' + d] || null), desde = it.creadoEn ? isoDe(new Date(it.creadoEn)) : '';
+        if (it.frecuencia === 'DIARIO') {
+          dias.forEach((d, i) => { if (d <= hoy && d >= desde && (i < 6 || cel[i])) { esperados++; if (cel[i] && cel[i].resultado === 'C') cumple++; } });
+        } else {
+          const hechos = cel.filter(Boolean), [pa, pb] = rvPeriodo(it.frecuencia, lunes), tocaSemana = it.frecuencia === 'SEMANAL' || pb <= dom;
+          if (hechos.length || (tocaSemana && lunes <= hoy && dom >= desde && !rvHechoEn(it.id, pa, pb))) { esperados++; if (hechos.some(h => h.resultado === 'C')) cumple++; }
+        }
+        return { it, cel, desde, obs: cel.filter(c => c && c.observacion).map(c => `${RV_DIAS[rvDia(c.fecha)]}: ${c.observacion}`).join(' · ') };
+      });
+      const pct = esperados ? Math.round(cumple / esperados * 100) : null;
+      const resp = [...new Set(filas.flatMap(f => f.cel.filter(Boolean).map(c => c.responsable || c.usuario)).filter(Boolean))];
+      const ver = (rv.verifs || []).find(v => v.semana === lunes && sinTilde(v.area) === sinTilde(a));
+      return { area: a, filas, esperados, cumple, pct, nivel: rvNivel(pct), resp, ver, dias };
+    });
+  }
+  // Nivel de cumplimiento de la hoja: óptimo 100 %, bueno 75 %, regular 50 %, crítico 25 %
+  const rvNivel = p => p === null ? '' : p >= 100 ? 'ÓPTIMO' : p >= 75 ? 'BUENO' : p >= 50 ? 'REGULAR' : 'CRÍTICO';
+  const rvNivelCls = n => n === 'ÓPTIMO' || n === 'BUENO' ? 'ok' : n === 'REGULAR' ? 'amar' : 'venc';
+  function rvSemanaHtml() {
+    const lunes = rvF.semana, hoy = hoyISO();
+    if (!rvCubre(lunes, rvSuma(lunes, 6) < hoy ? rvSuma(lunes, 6) : hoy)) { rvCargar(rv.sede); return '<div class="cargando">Cargando…</div>'; }
+    const datos = rvSemanaDatos(lunes, rvF.area);
+    return `<div class="card col gap12">
+      <div class="filtros">
+        <div class="fila gap4" style="align-items:flex-end"><button class="btn btn-sec" aria-label="Semana anterior" onclick="rvF.semana = rvSuma(rvF.semana, -7); rvRepintar()">‹</button>
+          <div style="flex:1"><label class="lbl" for="rvSem">Semana del</label><input id="rvSem" type="date" class="campo" value="${lunes}" onchange="rvF.semana = rvLunes(this.value || hoyISO()); rvRepintar()"></div>
+          <button class="btn btn-sec" aria-label="Semana siguiente" ${rvSuma(lunes, 7) > hoy ? 'disabled' : ''} onclick="rvF.semana = rvSuma(rvF.semana, 7); rvRepintar()">›</button></div>
+        <div><label class="lbl" for="rvSemArea">Área</label><select id="rvSemArea" class="campo" onchange="rvF.area = this.value; rvRepintar()"><option value="">Todas</option>
+          ${rvAreas().map(a => `<option value="${esc(a)}" ${a === rvF.area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
+      </div>
+      <span class="muted small">Del ${fCorta(lunes)} al ${fCorta(rvSuma(lunes, 6))}. <span class="rv-c">C</span> cumple · <span class="rv-nc">NC</span> no cumple · <span class="rv-falta">•</span> faltó (le tocaba y no se registró)</span>
+      ${datos.map(d => `<div class="col gap6">
+        <div class="fila-sb wrap-f gap8"><span class="rv-area">${esc(d.area)}</span>
+          <span class="fila gap6 wrap-f">${d.nivel ? `<span class="tag ${rvNivelCls(d.nivel)}">${d.nivel} · ${d.pct}%</span>` : ''}<span class="muted small">${d.cumple} de ${d.esperados} cumplen</span></span></div>
+        <div class="tabla-wrap"><table class="tabla rv-sem"><thead><tr><th>N°</th><th>Instalación / equipo</th><th>Frecuencia</th>${d.dias.map((x, i) => `<th class="rv-d">${RV_DIAS[i]}<br><span class="muted">${x.slice(8)}</span></th>`).join('')}<th>Observaciones</th></tr></thead>
+          <tbody>${d.filas.map(f => `<tr><td>${f.it.numero || ''}</td><td class="txt">${esc(f.it.nombre)}</td><td class="small">${esc(f.it.frecuencia.toLowerCase())}</td>
+            ${f.cel.map((c, i) => `<td class="rv-d">${c ? `<span class="${c.resultado === 'C' ? 'rv-c' : 'rv-nc'}" title="${esc((c.responsable || '') + (c.observacion ? ' · ' + c.observacion : ''))}">${c.resultado}</span>`
+              : f.it.frecuencia === 'DIARIO' && i < 6 && d.dias[i] < hoy && d.dias[i] >= f.desde ? '<span class="rv-falta" title="Le tocaba y no se registró">•</span>' : ''}</td>`).join('')}
+            <td class="txt small">${esc(f.obs)}</td></tr>`).join('')}</tbody></table></div>
+        <div class="fila-sb wrap-f gap8 small"><span><span class="muted">Responsable:</span> ${esc(d.resp.join(', ') || '—')}</span>
+          <span>${d.ver ? `<span class="tag ok">✓ Verificado</span> ${esc(d.ver.verificadoPor)}${d.ver.nota ? ` · ${esc(d.ver.nota)}` : ''}` : '<span class="muted">Sin verificar</span>'}
+            <button class="btn btn-sec btn-mini" onclick="rvVerificar('${esc(d.area)}')">${d.ver ? 'Cambiar' : 'Verificar'}</button></span></div>
+      </div>`).join('')}
+    </div>`;
+  }
+  function rvVerificar(area) {
+    const v = (rv.verifs || []).find(x => x.semana === rvF.semana && sinTilde(x.area) === sinTilde(area));
+    abrirModal(`<div class="fila-sb"><span class="h2">Verificar</span>${btnCerrar()}</div>
+      <span class="small mt8"><b>${esc(area)}</b> · semana del ${fCorta(rvF.semana)}</span>
+      <label class="lbl mt12" for="rvVPor">Responsable de la verificación</label><input id="rvVPor" class="campo" autocomplete="off" value="${esc(v ? v.verificadoPor : ses.nombre || '')}">
+      <label class="lbl mt8" for="rvVNota">Nota (opcional)</label><input id="rvVNota" class="campo" autocomplete="off" value="${esc(v ? v.nota : '')}">
+      <p id="fErr" class="error" hidden></p>
+      <div class="dos mt16"><button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button><button id="rvVOk" class="btn btn-pri btn-xl" onclick="rvVerificarOk('${esc(area)}')">Guardar</button></div>`);
+  }
+  function rvVerificarOk(area) {
+    const por = $('rvVPor').value.trim();
+    if (!por) return errForm('Escribe quién verifica.');
+    $('rvVOk').disabled = true;
+    llamar('bdRevVerificar', { sedeId: rv.sede, area, semana: rvF.semana, verificadoPor: por, nota: $('rvVNota').value.trim() })
+      .then(() => { cerrarModal(); toast('Verificación guardada', 'ok'); return rvRecargarRegs(); })
+      .catch(e => { $('rvVOk').disabled = false; errForm(textoUsuario(e.message)); });
+  }
+
+  /* ----- Registros: lo hecho y lo que faltó, con filtros ----- */
+  // Lo que le tocaba y no se registró, entre dos fechas (hasta hoy). Lo diario de lunes a sábado; lo demás, una vez por periodo
+  function rvPendientes(desde0, hasta) {
+    const hoy = hoyISO(), fin = hasta < hoy ? hasta : hoy, l = [];
+    if (desde0 > fin) return l;
+    rvActivos().forEach(it => {
+      // Solo desde el día en que se creó la instalación
+      const ini = it.creadoEn ? isoDe(new Date(it.creadoEn)) : desde, desde = ini > desde0 ? ini : desde0;
+      if (desde > fin) return;
+      if (it.frecuencia === 'DIARIO') {
+        for (let d = desde; d <= fin; d = rvSuma(d, 1)) if (rvDia(d) < 6 && !rv.porDia[it.id + '|' + d]) l.push({ it, fecha: d, hasta: d, vencido: d < hoy });
+      } else {
+        const vistos = new Set();
+        for (let d = desde; d <= fin; d = rvSuma(d, 1)) {
+          const [a, b] = rvPeriodo(it.frecuencia, d);
+          if (vistos.has(a)) continue;
+          vistos.add(a);
+          if (!rvHechoEn(it.id, a, b)) l.push({ it, fecha: a < desde ? desde : a, hasta: b, vencido: b < hoy });
+        }
+      }
+    });
+    return l;
+  }
+  function rvFilas() {
+    const F = rvF, pal = sinTilde(F.q).split(/\s+/).filter(Boolean);
+    const hechos = rv.regs.filter(r => r.fecha >= F.desde && r.fecha <= F.hasta && rv.porId[r.itemId]).map(r => ({ it: rv.porId[r.itemId], fecha: r.fecha, res: r.resultado, r }));
+    const falta = F.fRes && F.fRes !== 'FALTA' ? [] : rvPendientes(F.desde, F.hasta).map(p => ({ it: p.it, fecha: p.fecha, hasta: p.hasta, res: 'FALTA', vencido: p.vencido }));
+    return hechos.concat(falta).filter(x => (!F.fArea || x.it.area === F.fArea) && (!F.fRes || x.res === F.fRes) && (!F.fFrec || x.it.frecuencia === F.fFrec)
+      && (!F.fResp || (x.r && (x.r.responsable === F.fResp || x.r.usuario === F.fResp)))
+      && (!pal.length || pal.every(w => sinTilde(`${x.it.area} ${x.it.nombre} ${x.r ? x.r.observacion + ' ' + x.r.responsable : ''}`).includes(w))))
+      .sort((a, b) => b.fecha.localeCompare(a.fecha) || a.it.area.localeCompare(b.it.area) || (a.it.numero || 0) - (b.it.numero || 0));
+  }
+  const rvDiaTxt = iso => ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'][rvDia(iso)];
+  function rvTablaHtml() {
+    const F = rvF, hoy = hoyISO();
+    if (!rvCubre(F.desde, F.hasta < hoy ? F.hasta : hoy)) { rvCargar(rv.sede); return '<div class="cargando">Cargando…</div>'; }
+    const l = rvFilas(), n = { C: 0, NC: 0, FALTA: 0 }; l.forEach(x => n[x.res]++);
+    const resps = [...new Set(rv.regs.map(r => r.responsable).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+    return `<div class="card col gap12">
+      <div class="filtros">
+        <div><label class="lbl" for="rvDesde">Desde</label><input id="rvDesde" type="date" class="campo" max="${hoy}" value="${F.desde}" onchange="rvF.desde = this.value || rvLunes(hoyISO()); pagInicio('rvt'); rvAsegurar(rvF.desde, rvF.hasta)"></div>
+        <div><label class="lbl" for="rvHasta">Hasta</label><input id="rvHasta" type="date" class="campo" value="${F.hasta}" onchange="rvF.hasta = this.value || hoyISO(); pagInicio('rvt'); rvAsegurar(rvF.desde, rvF.hasta)"></div>
+        <div><label class="lbl" for="rvFArea">Área</label><select id="rvFArea" class="campo" onchange="rvF.fArea = this.value; rvFiltrar()"><option value="">Todas</option>
+          ${[...new Set(rv.items.map(i => i.area))].map(a => `<option value="${esc(a)}" ${a === F.fArea ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
+        <div><label class="lbl" for="rvFRes">Resultado</label><select id="rvFRes" class="campo" onchange="rvF.fRes = this.value; rvFiltrar()">
+          ${[['', 'Todos'], ['C', 'Cumple (C)'], ['NC', 'No cumple (NC)'], ['FALTA', 'Faltó registrar']].map(([k, t]) => `<option value="${k}" ${k === F.fRes ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div><label class="lbl" for="rvFFrec">Frecuencia</label><select id="rvFFrec" class="campo" onchange="rvF.fFrec = this.value; rvFiltrar()"><option value="">Todas</option>
+          ${RV_FREC.map(f => `<option value="${f}" ${f === F.fFrec ? 'selected' : ''}>${f.charAt(0) + f.slice(1).toLowerCase()}</option>`).join('')}</select></div>
+        <div><label class="lbl" for="rvFResp">Responsable</label><select id="rvFResp" class="campo" onchange="rvF.fResp = this.value; rvFiltrar()"><option value="">Todos</option>
+          ${resps.map(r => `<option value="${esc(r)}" ${r === F.fResp ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
+      </div>
+      <input id="rvQ" class="campo" type="search" autocomplete="off" placeholder="Buscar instalación, observación o responsable" value="${esc(F.q)}" oninput="rvF.q = this.value; rvFiltrar()">
+      <div id="rvLista">${rvListaHtml(l, n)}</div>
+    </div>`;
+  }
+  function rvFiltrar() { pagInicio('rvt'); if ($('rvLista')) $('rvLista').innerHTML = rvListaHtml(); }
+  function rvListaHtml(l0, n0) {
+    const l = l0 || rvFilas(), n = n0 || l.reduce((a, x) => (a[x.res]++, a), { C: 0, NC: 0, FALTA: 0 });
+    const pg = paginar('rvt', l, () => { if ($('rvLista')) $('rvLista').innerHTML = rvListaHtml(); });
+    const total = n.C + n.NC + n.FALTA, pct = total ? Math.round(n.C / total * 100) : null;
+    return `<div class="fila gap8 wrap-f small"><span class="tag ok">C: ${n.C}</span><span class="tag venc">NC: ${n.NC}</span><span class="tag amar">Faltó: ${n.FALTA}</span>
+        ${pct !== null ? `<span class="muted">Cumplimiento ${pct}% (${rvNivel(pct).toLowerCase()})</span>` : ''}</div>
+      <div class="tabla-wrap mt8"><table class="tabla"><thead><tr><th>Fecha</th><th>Día</th><th>Área</th><th>N°</th><th>Instalación / equipo</th><th>Frecuencia</th><th>Resultado</th><th>Observación</th><th>Responsable</th><th>Registró</th><th></th></tr></thead>
+        <tbody>${pg.filas.map(x => `<tr>
+          <td class="nowrap">${x.res === 'FALTA' && x.hasta !== x.fecha ? `${fCorta(x.fecha)}<br><span class="muted small">a ${fCorta(x.hasta)}</span>` : fCorta(x.fecha)}</td>
+          <td class="small">${x.res === 'FALTA' && x.hasta !== x.fecha ? '' : rvDiaTxt(x.fecha)}</td>
+          <td class="txt small">${esc(x.it.area)}</td><td>${x.it.numero || ''}</td><td class="txt">${esc(x.it.nombre)}</td><td class="small">${esc(x.it.frecuencia.toLowerCase())}</td>
+          <td>${x.res === 'C' ? '<span class="tag ok">C</span>' : x.res === 'NC' ? '<span class="tag venc">NC</span>' : `<span class="tag amar">${x.vencido ? 'Faltó' : 'Por hacer'}</span>`}</td>
+          <td class="txt small">${x.r ? esc(x.r.observacion) : x.vencido ? '' : `<span class="muted">hasta ${fCorta(x.hasta)}</span>`}</td>
+          <td class="small">${x.r ? esc(x.r.responsable) : ''}</td><td class="small">${x.r ? `${esc(x.r.usuario)}<br><span class="muted">${fechaHora(x.r.creadoEn)}</span>` : ''}</td>
+          <td>${x.r ? `<button class="btn btn-sec btn-mini" title="Quitar este registro (queda en el historial)" onclick="rvQuitar('${x.r.id}')">Quitar</button>` : ''}</td></tr>`).join('')
+          || '<tr><td colspan="11" class="muted">Nada con esos filtros.</td></tr>'}</tbody></table></div>${pg.barra}`;
+  }
+  function rvQuitar(id) {
+    const r = rv.regs.find(x => x.id === id), it = r && rv.porId[r.itemId];
+    if (!r) return;
+    abrirModal(`<div class="fila-sb"><span class="h2">¿Quitar el registro?</span>${btnCerrar()}</div>
+      <span class="small mt8"><b>${esc(it ? it.nombre : '')}</b> · ${esc(it ? it.area : '')} · ${fCorta(r.fecha)} · ${r.resultado}</span>
+      <span class="muted small mt8">Queda en el historial como quitado, con quién y cuándo. Después se puede registrar otra vez.</span>
+      <p id="fErr" class="error" hidden></p>
+      <div class="dos mt16"><button class="btn btn-sec btn-xl" onclick="cerrarModal()">Cancelar</button><button id="rvQOk" class="btn btn-sal btn-xl" onclick="rvQuitarOk('${id}')">Quitar</button></div>`);
+  }
+  function rvQuitarOk(id) {
+    $('rvQOk').disabled = true;
+    llamar('bdRevQuitar', { id, usuario: ses.nombre }).then(() => { cerrarModal(); toast('Registro quitado', 'ok'); return rvRecargarRegs(); })
+      .catch(e => { $('rvQOk').disabled = false; errForm(textoUsuario(e.message)); });
+  }
+
+  /* ----- Excel: la tabla con los filtros y la semana como la hoja ----- */
+  function rvDescargar() {
+    if (!rv || !rv.items) return;
+    const hoy = hoyISO(), F = rvF;
+    if (!rvCubre(F.desde, F.hasta < hoy ? F.hasta : hoy) || !rvCubre(F.semana, rvSuma(F.semana, 6) < hoy ? rvSuma(F.semana, 6) : hoy)) return toast('Espera a que termine de cargar y vuelve a intentar', 'error');
+    const sede = nombreSede(rv.sede);
+    const registros = rvFilas().map(x => ({ Sede: sede, Fecha: x.fecha, Día: x.res === 'FALTA' && x.hasta !== x.fecha ? '' : rvDiaTxt(x.fecha), Hasta: x.res === 'FALTA' ? x.hasta : '',
+      Área: x.it.area, 'N°': x.it.numero || '', 'Instalación / equipo': x.it.nombre, Frecuencia: x.it.frecuencia,
+      Resultado: x.res === 'C' ? 'C' : x.res === 'NC' ? 'NC' : x.vencido ? 'Faltó' : 'Por hacer', Observación: x.r ? x.r.observacion : '',
+      Responsable: x.r ? x.r.responsable : '', Registró: x.r ? x.r.usuario : '' }));
+    const semana = [];
+    rvSemanaDatos(F.semana, '').forEach(d => {
+      d.filas.forEach(f => {
+        const fila = { Área: d.area, 'N°': f.it.numero || '', 'Instalación / equipo': f.it.nombre, Frecuencia: f.it.frecuencia };
+        RV_DIAS.forEach((t, i) => { fila[`${t} ${d.dias[i].slice(8)}`] = f.cel[i] ? f.cel[i].resultado : ''; });
+        fila.Observaciones = f.obs;
+        semana.push(fila);
+      });
+      semana.push({ Área: d.area, 'Instalación / equipo': `NIVEL DE CUMPLIMIENTO: ${d.nivel || '—'}${d.pct !== null ? ` (${d.pct}%)` : ''}`,
+        Observaciones: `Responsable: ${d.resp.join(', ') || '—'} · Verificó: ${d.ver ? d.ver.verificadoPor : '—'}` });
+    });
+    descargarExcel(`Revisión limpieza ${sede} ${F.desde} a ${F.hasta}.xlsx`, { Registros: registros, [`Semana ${F.semana}`]: semana }, 'cal_excel');
+  }
+
+  /* ----- Áreas e instalaciones: a mano, con la hoja de siempre o con Excel ----- */
+  function rvAreasModal() {
+    if (!rv || !rv.items) return;
+    const areas = [...new Set(rv.items.map(i => i.area))];
+    abrirModal(`<div class="fila-sb"><span class="h2">Áreas e instalaciones</span>${btnCerrar()}</div>
+      <span class="muted small mt8">Sede ${esc(nombreSede(rv.sede))}. Lo que ya existe (misma área e instalación) se actualiza; no se borra nada: se desactiva.</span>
+      <div class="fila gap8 wrap-f mt12">
+        <button class="btn btn-sec btn-mini" onclick="rvPlantilla()">⬇ Plantilla Excel</button>
+        <label for="rvArch" class="btn btn-sec btn-mini" role="button" tabindex="0">⬆ Cargar Excel</label><input id="rvArch" type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="if (this.files[0]) rvLeerExcel(this.files[0]); this.value = ''">
+        <button class="btn btn-sec btn-mini" onclick="rvUsarHoja(this)">Usar la hoja CLD-FO-LD-001</button></div>
+      <div id="rvCarga"></div>
+      <span class="h3 mt12">Agregar una</span>
+      <div class="filtros">
+        <div><label class="lbl" for="rvNArea">Área</label><input id="rvNArea" class="campo" list="rvAreasL" autocomplete="off" placeholder="Ej. CAVA CONGELACIÓN"><datalist id="rvAreasL">${areas.map(a => `<option value="${esc(a)}">`).join('')}</datalist></div>
+        <div><label class="lbl" for="rvNNom">Instalación o equipo</label><input id="rvNNom" class="campo" autocomplete="off" placeholder="Ej. PISO"></div>
+        <div style="max-width:150px"><label class="lbl" for="rvNFrec">Frecuencia</label><select id="rvNFrec" class="campo">${RV_FREC.map(f => `<option value="${f}">${f.charAt(0) + f.slice(1).toLowerCase()}</option>`).join('')}</select></div>
+        <button class="btn btn-pri" onclick="rvAgregar(this)">Agregar</button></div>
+      <p id="fErr" class="error" hidden></p>
+      <div id="rvItemsL" class="col gap8 mt12">${rvItemsListaHtml()}</div>`);
+  }
+  function rvItemsListaHtml() {
+    const areas = [...new Set(rv.items.map(i => i.area))];
+    if (!areas.length) return '<span class="muted small">Todavía no hay ninguna.</span>';
+    return areas.map(a => `<div class="col gap4"><span class="rv-area">${esc(a)}</span>
+      ${rv.items.filter(i => i.area === a).map(i => `<div class="rv-it ${i.activo ? '' : 'rv-no'}"><span class="small" style="flex:1;min-width:0">${i.numero ? i.numero + '. ' : ''}${esc(i.nombre)} <span class="tag">${esc(i.frecuencia.toLowerCase())}</span>${i.activo ? '' : ' <span class="muted">(desactivada)</span>'}</span>
+        <span class="fila gap4"><button class="btn btn-sec btn-mini" onclick="rvEditar('${i.id}')">Editar</button>
+          <button class="btn btn-sec btn-mini" onclick="rvActivar('${i.id}', ${!i.activo}, this)">${i.activo ? 'Desactivar' : 'Activar'}</button></span></div>`).join('')}</div>`).join('');
+  }
+  function rvTrasCambio(items) { if (items) rv.items = items; rvIndice(); if ($('rvItemsL')) $('rvItemsL').innerHTML = rvItemsListaHtml(); pintarApp(); }
+  function rvGuardarVarias(items, boton) {
+    const txt = boton ? boton.textContent : '';
+    if (boton) { boton.disabled = true; boton.textContent = 'Guardando…'; }
+    return llamar('bdRevGuardarItems', { sedeId: rv.sede, items, usuario: ses.nombre })
+      .then(r => { toast(`Listo: ${r.nuevos} nueva${r.nuevos === 1 ? '' : 's'} y ${r.actualizados} actualizada${r.actualizados === 1 ? '' : 's'}`, 'ok'); rvTrasCambio(r.items); if ($('rvCarga')) $('rvCarga').innerHTML = ''; })
+      .catch(e => { errForm(textoUsuario(e.message)); if (!$('fErr') || $('modal').hidden) toast(textoUsuario(e.message), 'error'); })
+      .then(() => { if (boton) { boton.disabled = false; boton.textContent = txt; } });
+  }
+  const rvHojaItems = () => RV_HOJA.flatMap(([area, l]) => l.map(([numero, nombre, frecuencia], i) => ({ area, numero, nombre, frecuencia, orden: i + 1 })));
+  function rvUsarHoja(boton) { rvGuardarVarias(rvHojaItems(), boton); }
+  function rvAgregar(boton) {
+    const area = $('rvNArea').value.trim(), nombre = $('rvNNom').value.trim();
+    if (!area || !nombre) return errForm('Escribe el área y la instalación o equipo.');
+    if (rv.items.some(i => sinTilde(i.area) === sinTilde(area) && sinTilde(i.nombre) === sinTilde(nombre))) return errForm('Esa instalación ya existe en esa área.');
+    const n = rv.items.filter(i => sinTilde(i.area) === sinTilde(area)).length + 1;
+    rvGuardarVarias([{ area, nombre, frecuencia: $('rvNFrec').value, numero: n, orden: n }], boton).then(() => { if ($('rvNNom')) { $('rvNNom').value = ''; $('rvNNom').focus(); } });
+  }
+  function rvEditar(id) {
+    const it = rv.porId[id];
+    if (!it) return;
+    const fila = [...document.querySelectorAll('#rvItemsL .rv-it')].find(x => x.innerHTML.includes(`rvEditar('${id}')`));
+    if (!fila) return;
+    fila.innerHTML = `<div class="filtros" style="flex:1">
+      <div style="max-width:70px"><label class="lbl">N°</label><input class="campo" id="rvE_n" type="number" min="1" value="${it.numero || ''}"></div>
+      <div><label class="lbl">Área</label><input class="campo" id="rvE_a" value="${esc(it.area)}"></div>
+      <div><label class="lbl">Instalación o equipo</label><input class="campo" id="rvE_nom" value="${esc(it.nombre)}"></div>
+      <div style="max-width:150px"><label class="lbl">Frecuencia</label><select class="campo" id="rvE_f">${RV_FREC.map(f => `<option value="${f}" ${f === it.frecuencia ? 'selected' : ''}>${f.charAt(0) + f.slice(1).toLowerCase()}</option>`).join('')}</select></div>
+      <button class="btn btn-pri btn-mini" onclick="rvEditarOk('${id}', this)">Guardar</button><button class="btn btn-sec btn-mini" onclick="rvTrasCambio()">Cancelar</button></div>`;
+  }
+  function rvEditarOk(id, b) {
+    b.disabled = true;
+    llamar('bdRevEditarItem', { id, numero: $('rvE_n').value, area: $('rvE_a').value, nombre: $('rvE_nom').value, frecuencia: $('rvE_f').value, usuario: ses.nombre })
+      .then(x => { rv.items = rv.items.map(i => (i.id === id ? x : i)); rvTrasCambio(); toast('Guardado', 'ok'); })
+      .catch(e => { b.disabled = false; errForm(textoUsuario(e.message)); });
+  }
+  function rvActivar(id, si, b) {
+    b.disabled = true;
+    llamar('bdRevEditarItem', { id, activo: si, usuario: ses.nombre })
+      .then(x => { rv.items = rv.items.map(i => (i.id === id ? x : i)); rvTrasCambio(); })
+      .catch(e => { b.disabled = false; errForm(textoUsuario(e.message)); });
+  }
+  // Plantilla: lo que hay (o la hoja de siempre si no hay nada)
+  function rvPlantilla() {
+    const l = rv.items.length ? rv.items.filter(i => i.activo) : rvHojaItems();
+    descargarExcel('Plantilla áreas revisión limpieza.xlsx', { Áreas: l.map(i => ({ Área: i.area, 'N°': i.numero || '', 'Instalación / equipo': i.nombre, Frecuencia: i.frecuencia })) }, 'calidad');
+  }
+  // Excel con columnas Área, N° (opcional), Instalación / equipo y Frecuencia
+  function rvLeerExcel(f) {
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        let filas;
+        if (window.XLSX && !/\.csv$/i.test(f.name)) {
+          const wb = XLSX.read(new Uint8Array(r.result), { type: 'array' });
+          filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+        } else filas = new TextDecoder('utf-8').decode(r.result).split(/\r?\n/).map(l => l.split(/[;,\t]/).map(c => c.replace(/^"|"$/g, '').trim()));
+        const t = v => sinTilde(String(v || '')).toUpperCase().trim();
+        const ft = filaTitulos(filas, [['Área', c => c.findIndex(x => /^AREA/.test(x))], ['Instalación / equipo', c => c.findIndex(x => /INSTALAC|EQUIPO/.test(x))], ['Frecuencia', c => c.findIndex(x => /FRECUEN/.test(x))]], t);
+        if (ft.i < 0) return errForm(`Al archivo le falta la columna de ${faltanTxt(ft.faltan)}. Usa la plantilla.`);
+        const c = re => ft.cab.findIndex(x => re.test(x)), cA = c(/^AREA/), cN = c(/^N/), cI = c(/INSTALAC|EQUIPO/), cF = c(/FRECUEN/);
+        let area = '';
+        const items = [], malos = [];
+        filas.slice(ft.i + 1).forEach((x, k) => {
+          if (String(x[cA] || '').trim()) area = String(x[cA]).trim();   // celdas combinadas: el área sigue hasta que cambie
+          const nom = String(x[cI] || '').trim(), fr = t(x[cF]);
+          if (!nom) return;
+          if (!RV_FREC.some(q => fr.startsWith(q.slice(0, 5)))) { malos.push(`fila ${ft.i + k + 2}: «${x[cF] || 'vacía'}»`); return; }
+          items.push({ area, numero: cN >= 0 && cN !== cI ? x[cN] : '', nombre: nom, frecuencia: fr, orden: items.filter(y => y.area === area).length + 1 });
+        });
+        if (malos.length) return errForm(`Frecuencia no válida en ${malos.slice(0, 5).join(', ')}${malos.length > 5 ? ` y ${malos.length - 5} más` : ''}. Usa: ${RV_FREC.join(', ').toLowerCase()}.`);
+        if (!items.length) return errForm('El archivo no trae instalaciones.');
+        if (items.some(i => !i.area)) return errForm('Hay instalaciones sin área: llena la columna Área.');
+        const nAreas = new Set(items.map(i => sinTilde(i.area))).size;
+        rvTmpCarga = items;
+        $('rvCarga').innerHTML = `<div class="info mt8 col gap8"><span class="small"><b>${items.length}</b> instalaciones en <b>${nAreas}</b> área${nAreas === 1 ? '' : 's'}.</span>
+          <span class="fila gap8"><button class="btn btn-pri btn-mini" onclick="rvGuardarVarias(rvTmpCarga, this)">Cargar</button><button class="btn btn-sec btn-mini" onclick="$('rvCarga').innerHTML = ''">Cancelar</button></span></div>`;
+      } catch (e) { errForm('No se pudo leer el archivo: ' + e.message); }
+    };
+    r.readAsArrayBuffer(f);
+  }
+  let rvTmpCarga = [];

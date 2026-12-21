@@ -689,6 +689,28 @@
   .btn-volver svg { flex: none; }
   .cr-con .fin-col { align-items: flex-end; }
   /* Cruces: marcar varios para cruzarlos a la vez */
+  /* Calidad → Revisión de limpieza y desinfección */
+  .rv-partes { align-self: flex-start; margin-bottom: 4px; }
+  .rv-area { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding-top: 6px; border-top: 1px solid var(--borde); }
+  .rv-areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+  .rv-area-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; text-align: left; border: 1px solid var(--borde); border-radius: 12px; background: var(--card); color: var(--txt); cursor: pointer; font: inherit; min-height: 64px; }
+  .rv-area-btn:hover, .rv-area-btn:focus-visible { border-color: var(--txt); }
+  .rv-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 10px; }
+  .rv-fila.rv-no { opacity: .6; }
+  .rv-fila .rv-obs { flex: 1 1 100%; }
+  .rv-cn { display: flex; gap: 6px; flex-shrink: 0; }
+  .rv-cn button { min-width: 52px; min-height: 40px; border-radius: 8px; border: 1px solid var(--borde); background: var(--bg); color: var(--txt); font-weight: 700; font-size: 15px; cursor: pointer; }
+  .rv-cn button.on-c { background: #1B7A3A; color: #FFFFFF; border-color: #1B7A3A; }
+  .rv-cn button.on-nc { background: #B3261E; color: #FFFFFF; border-color: #B3261E; }
+  .rv-guardar { position: sticky; bottom: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; margin: 0 -4px; border-radius: 10px; background: var(--card, var(--bg)); border: 1px solid var(--borde); box-shadow: 0 -4px 12px rgba(0,0,0,.08); }
+  .rv-sem td.txt { min-width: 130px; max-width: 220px; white-space: normal; }
+  .rv-sem td.rv-d, .rv-sem th.rv-d { text-align: center; width: 38px; padding-left: 4px; padding-right: 4px; }
+  .rv-c, .rv-nc, .rv-falta { display: inline-block; min-width: 26px; padding: 2px 4px; border-radius: 4px; font-weight: 700; font-size: 12px; text-align: center; }
+  .rv-c { background: var(--ent-bg); color: var(--ent-tx); }
+  .rv-nc { background: var(--venc-bg); color: var(--venc-tx); }
+  .rv-falta { color: var(--venc-tx); }
+  .rv-it { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; border: 1px solid var(--borde); border-radius: 8px; }
+  .rv-it.rv-no { opacity: .6; }
   .cr-chk { display: flex; align-items: center; flex-shrink: 0; padding: 4px; cursor: pointer; }
   .cr-chk input { width: 20px; height: 20px; margin: 0; cursor: pointer; }
   .cr-con.cr-sel { outline: 2px solid var(--pri); outline-offset: -2px; }
@@ -2072,7 +2094,7 @@
     .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-9I3VCdUr.js"></script>
+  <script type="module" crossorigin src="./assets/index-TvvSs_Xz.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>
