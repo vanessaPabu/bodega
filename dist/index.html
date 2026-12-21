@@ -306,6 +306,48 @@
 
   /* ---------- Impresión de etiquetas ---------- */
   #print { display: none; }
+  /* Rótulo (hablador): sus reglas van fuera de la impresión para medir los números antes de imprimir.
+     Mientras se mide, #print existe fuera de la pantalla y no se ve */
+  #print.rt-midiendo { display: block !important; position: fixed; left: -30000px; top: 0; visibility: hidden; }
+  .rotulo { border: 2px solid #000; color: #000; font-family: Arial, Helvetica, sans-serif; display: flex; flex-direction: column; }
+  /* Cada rótulo en su hoja */
+  .rt-hoja { break-after: page; page-break-after: always; }
+  .rt-hoja:last-child { break-after: auto; page-break-after: auto; }
+  /* Horizontal: un rótulo ocupa toda la hoja */
+  .rt-carta .rotulo { width: 262mm; height: 198mm; font-size: 10.5pt; overflow: hidden; }
+  .rt-10x15 .rotulo { width: 143mm; height: 93mm; font-size: 5.4pt; overflow: hidden; }
+  /* Varias copias del mismo rótulo: «ESTIBA 1», «ESTIBA 2»… fijo en la esquina de arriba a la derecha */
+  .rt2-numfila { display: flex; align-items: center; justify-content: center; max-width: 100%; }
+  .rt2-est { position: absolute; right: .6em; top: .5em; display: flex; flex-direction: column; align-items: center; border: 3px solid #000; padding: .3em .7em; line-height: 1; }
+  .rt2-est small { font-size: 1.7em; font-weight: 800; letter-spacing: .06em; }
+  .rt2-est b { font-size: 5em; font-weight: 900; }
+  /* Arriba el código a todo lo ancho y su código de barras grande y centrado (se lee y se escanea de lejos) */
+  .rt2-cab { position: relative; border-bottom: 2px solid #000; display: flex; flex-direction: column; align-items: center; padding: .2em 1em .5em; }
+  .rt2-emp { position: absolute; left: .9em; top: .6em; font-size: 1.1em; font-weight: 700; letter-spacing: .06em; }
+  .rt2-num { font-size: 17em; font-weight: 900; line-height: .9; letter-spacing: .02em; white-space: nowrap; }
+  .rt2-cb { display: block; width: 64%; height: 7em; }
+  .rt2-nombre { border-bottom: 2px solid #000; text-align: center; font-size: 3.4em; font-weight: 900; line-height: 1.12; padding: .12em .5em; text-transform: uppercase; }
+  .rt2-fila { display: grid; border-bottom: 2px solid #000; }
+  .rt2-fila:last-child { border-bottom: none; }
+  /* Cajas, embalaje y total se quedan con todo el alto que sobra; lo demás no se encoge (el pie siempre se ve completo) */
+  .rt2-3 { grid-template-columns: repeat(3, 1fr); flex: 1 1 0; min-height: 0; overflow: hidden; }
+  .rt2-cab, .rt2-nombre, .rt2-fechas, .rt2-pie { flex-shrink: 0; }
+  .rt2-fechas { grid-template-columns: 2fr 1fr; }
+  .rt2-pie { grid-template-columns: 1fr 2fr; }
+  .rt2-celda { border-right: 2px solid #000; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: .3em .8em; min-width: 0; }
+  .rt2-celda:last-child { border-right: none; }
+  .rt2-linea { flex-direction: row; justify-content: flex-start; gap: .8em; }
+  .rt2-tit { font-size: 1em; font-weight: 700; white-space: nowrap; }
+  .rt2-tit-g { font-size: 1.2em; }
+  .rt2-cant { font-size: 3.7em; font-weight: 900; line-height: 1; white-space: nowrap; }
+  .rt2-3 .rt2-tit { font-size: 1.25em; }
+  .rt2-3 .rt2-cant { font-size: calc(var(--tc, 3.7) * 1em); }
+  /* Si no se pudo medir: tamaño aproximado. En 10x15 la hoja es más baja */
+  .rt-10x15 .rt2-3 .rt2-cant { font-size: calc(var(--tc, 3.7) * .74em); }
+  .rt2-venc { font-size: 6.1em; font-weight: 900; line-height: 1; white-space: nowrap; }
+  .rt2-rec { font-size: 2.6em; font-weight: 800; line-height: 1.1; white-space: nowrap; }
+  .rt2-peq { font-size: 1.7em; font-weight: 800; }
+  .rt2-pie .rt2-tit { font-size: 1em; }
   @media print {
     body > *:not(#print) { display: none !important; }
     #print { display: grid !important; grid-template-columns: repeat(3, 1fr); gap: 6mm; color: #000; background: #FFF; font-family: 'IBM Plex Sans', sans-serif; }
@@ -325,46 +367,6 @@
     #print.modo-ubic .etq-u svg { width: auto; max-width: 100%; height: var(--alto-cb, 16mm); }
     body { background: #FFFFFF !important; }
     #print.modo-rotulo { display: block !important; }
-    .rotulo { border: 2px solid #000; color: #000; font-family: Arial, Helvetica, sans-serif; display: flex; flex-direction: column; }
-    /* Cada rótulo en su hoja */
-    .rt-hoja { break-after: page; page-break-after: always; }
-    .rt-hoja:last-child { break-after: auto; page-break-after: auto; }
-    /* Horizontal: un rótulo ocupa toda la hoja */
-    .rt-carta .rotulo { width: 262mm; height: 198mm; font-size: 10.5pt; overflow: hidden; }
-    .rt-10x15 .rotulo { width: 143mm; height: 93mm; font-size: 5.4pt; overflow: hidden; }
-    /* Varias copias del mismo rótulo: «ESTIBA 1», «ESTIBA 2»… fijo en la esquina de arriba a la derecha */
-    .rt2-numfila { display: flex; align-items: center; justify-content: center; max-width: 100%; }
-    .rt2-est { position: absolute; right: .6em; top: .5em; display: flex; flex-direction: column; align-items: center; border: 3px solid #000; padding: .3em .7em; line-height: 1; }
-    .rt2-est small { font-size: 1.7em; font-weight: 800; letter-spacing: .06em; }
-    .rt2-est b { font-size: 5em; font-weight: 900; }
-    /* Arriba el código a todo lo ancho y su código de barras grande y centrado (se lee y se escanea de lejos) */
-    .rt2-cab { position: relative; border-bottom: 2px solid #000; display: flex; flex-direction: column; align-items: center; padding: .2em 1em .5em; }
-    .rt2-emp { position: absolute; left: .9em; top: .6em; font-size: 1.1em; font-weight: 700; letter-spacing: .06em; }
-    .rt2-num { font-size: 17em; font-weight: 900; line-height: .9; letter-spacing: .02em; white-space: nowrap; }
-    .rt2-cb { display: block; width: 64%; height: 7em; }
-    .rt2-nombre { border-bottom: 2px solid #000; text-align: center; font-size: 3.4em; font-weight: 900; line-height: 1.12; padding: .12em .5em; text-transform: uppercase; }
-    .rt2-fila { display: grid; border-bottom: 2px solid #000; }
-    .rt2-fila:last-child { border-bottom: none; }
-    /* El espacio que sobra va a cajas, embalaje y total (se leen desde el piso); las fechas solo ocupan lo que necesitan */
-    .rt2-3 { grid-template-columns: repeat(3, 1fr); flex: 1 1 auto; min-height: 0; overflow: hidden; }
-    /* El pie (código Nutresa y responsable) siempre se ve completo */
-    .rt2-pie { flex: 0 0 auto; }
-    .rt2-fechas { grid-template-columns: 2fr 1fr; }
-    .rt2-pie { grid-template-columns: 1fr 2fr; }
-    .rt2-celda { border-right: 2px solid #000; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: .3em .8em; min-width: 0; }
-    .rt2-celda:last-child { border-right: none; }
-    .rt2-linea { flex-direction: row; justify-content: flex-start; gap: .8em; }
-    .rt2-tit { font-size: 1em; font-weight: 700; white-space: nowrap; }
-    .rt2-tit-g { font-size: 1.3em; }
-    .rt2-cant { font-size: 3.7em; font-weight: 900; line-height: 1; white-space: nowrap; }
-    .rt2-3 .rt2-tit { font-size: 1.4em; }
-    .rt2-3 .rt2-cant { font-size: calc(var(--tc, 3.7) * 1em); }
-    /* En 10x15 la hoja es más baja: las cantidades un poco más pequeñas para que quepa todo */
-    .rt-10x15 .rt2-3 .rt2-cant { font-size: calc(var(--tc, 3.7) * .74em); }
-    .rt2-venc { font-size: 6.8em; font-weight: 900; line-height: 1; white-space: nowrap; }
-    .rt2-rec { font-size: 2.9em; font-weight: 800; line-height: 1.1; white-space: nowrap; }
-    .rt2-peq { font-size: 1.9em; font-weight: 800; }
-    .rt2-pie .rt2-tit { font-size: 1.1em; }
     /* Etiquetas de producto: carta vertical, 2 × 5 por hoja (100 × 50 mm) */
     #print.modo-etq { display: block !important; }
     .etq-hoja { width: 204mm; display: grid; grid-template-columns: 100mm 100mm; grid-auto-rows: 50mm; gap: 3mm 4mm; break-after: page; page-break-after: always; color: #000; font-family: Arial, Helvetica, sans-serif; }
@@ -686,6 +688,13 @@
   .btn-volver:hover, .btn-volver:focus-visible { background: var(--pri-suave); }
   .btn-volver svg { flex: none; }
   .cr-con .fin-col { align-items: flex-end; }
+  /* Cruces: marcar varios para cruzarlos a la vez */
+  .cr-chk { display: flex; align-items: center; flex-shrink: 0; padding: 4px; cursor: pointer; }
+  .cr-chk input { width: 20px; height: 20px; margin: 0; cursor: pointer; }
+  .cr-con.cr-sel { outline: 2px solid var(--pri); outline-offset: -2px; }
+  .crv-lista { display: flex; flex-direction: column; gap: 6px; max-height: 45vh; overflow-y: auto; }
+  .crv-fila { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--borde); border-radius: 8px; }
+  .crv-n { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; } .crv-n b { font-size: 18px; }
   .cic-tipo-sel { width: auto; height: 40px; font-size: 14px; padding-top: 0; padding-bottom: 0; }
   .cic-cab-rcc { border-left-color: #E65100; }
   .tag.rc-inv { background: var(--oro-suave); color: var(--oro-tx); border-color: var(--oro); }
@@ -947,6 +956,12 @@
   .rn-l { min-height: 56px; }
   .rn-l b { font-size: 20px; }
   .rn-p:focus-within { outline: 2px solid var(--pri); outline-offset: 1px; }
+  /* Ingresar: volver a contar un producto que no cuadró con SAP */
+  .ing-rc-aviso { display: block; padding: 6px 10px; border-radius: 8px; background: var(--tag-bg); color: var(--tag-tx); }
+  /* Cruces: aviso pequeño de recontar (más de 10 und amarillo, más de 300 rojo) */
+  .cr-aviso { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--tag-bg); color: var(--tag-tx); vertical-align: middle; }
+  .cr-aviso-r { background: var(--venc-bg); color: var(--venc-tx); }
+  .caja > .cr-aviso { display: block; margin: 12px 0 0; padding: 6px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; }
   /* Revisar aéreo: escoger varios racks */
   .ae-raks { position: relative; }
   .ae-raks > summary { list-style: none; display: flex; align-items: center; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 34px; position: relative; }
@@ -1384,6 +1399,9 @@
   /* Reconteo de inventario: lista para contar */
   .rc-filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
   .rc-filtros > div { min-width: 0; } .rc-filtros .campo { width: 100%; }
+  /* Reconteos por producto: filtros rack, almacén y persona */
+  .rcp-fil { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .rcp-fil > div { min-width: 0; } .rcp-fil .campo { width: 100%; }
   @media (max-width: 760px) { .inv-sap-info { display: none !important; } }   /* en el celular solo se cuenta */
   .rc-racks { position: relative; }
   .cic-sedes { display: flex; flex-wrap: wrap; margin: 4px -4px 0; }
@@ -2054,7 +2072,7 @@
     .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-BvH3RKBH.js"></script>
+  <script type="module" crossorigin src="./assets/index-9I3VCdUr.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>
