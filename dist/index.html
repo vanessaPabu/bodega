@@ -102,7 +102,7 @@
   .bg-tabla tr.bg-sede td { background: var(--seg); border-top: 0; padding-top: 4px; padding-bottom: 4px; }
   .error { color: var(--txt-rojo); font-size: 14px; margin: 8px 0 0; }
   /* Ubicación que no existe: el campo en rojo y el aviso debajo, mientras se escribe */
-  .campo.campo-mal { border-color: var(--txt-rojo) !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--txt-rojo) 25%, transparent); }
+  .campo.campo-mal { border-color: var(--txt-rojo) !important; box-shadow: 0 0 0 2px rgba(163, 38, 28, 0.25); box-shadow: 0 0 0 2px color-mix(in srgb, var(--txt-rojo) 25%, transparent); }
   .ubic-aviso { display: block; font-weight: 600; margin-top: 4px; }
   .cargando { padding: 60px 20px; text-align: center; color: var(--muted); }
   .punto { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
@@ -120,6 +120,9 @@
   .btn-mov { background: var(--pri-suave); color: var(--pri); border-color: var(--pri); }
   .btn-sal-solido { background: #B3261E; color: #FFFFFF; }
   .btn-ent-solido { background: #1B7A3A; color: #FFFFFF; }
+  /* Ícono dentro del texto (ico()): del tamaño de la letra, alineado con ella */
+  svg.ic { width: 1em; height: 1em; vertical-align: -0.14em; flex-shrink: 0; }
+  .btn-x svg.ic, .campo-x-btn svg.ic, .ec-btn svg.ic { width: 1.15em; height: 1.15em; }
   .icono { width: 44px; height: 44px; border: 1px solid var(--top-borde); border-radius: 10px; background: transparent; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0; }
   .icono-claro { border-color: var(--borde2); color: var(--txt); background: var(--card); }
   .i-sol { display: none; }
@@ -305,6 +308,8 @@
   .cb-caja svg { max-width: 100%; height: auto; }
 
   /* ---------- Impresión de etiquetas ---------- */
+  .rx-obs { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+  .rx-obs .rx-modo { flex-wrap: wrap; }
   #print { display: none; }
   /* Rótulo (hablador): sus reglas van fuera de la impresión para medir los números antes de imprimir.
      Mientras se mide, #print existe fuera de la pantalla y no se ve */
@@ -365,16 +370,26 @@
     #print.modo-ubic .etq-u b { font-size: 13pt; }
     #print.modo-ubic .etq-u span { font-size: 9pt; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #print.modo-ubic .etq-u svg { width: auto; max-width: 100%; height: var(--alto-cb, 16mm); }
+    /* Con niveles: cada posición en su propia hoja (solo lo que se pega en esa posición) */
+    #print.modo-ubic.por-pos { display: block !important; }
+    #print.modo-ubic.por-pos .etq-pos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3mm 4mm; break-after: page; page-break-after: always; }
+    #print.modo-ubic.por-pos .etq-pos:last-child { break-after: auto; page-break-after: auto; }
     body { background: #FFFFFF !important; }
     #print.modo-rotulo { display: block !important; }
-    /* Etiquetas de producto: carta vertical, 2 × 5 por hoja (100 × 50 mm) */
-    #print.modo-etq { display: block !important; }
-    .etq-hoja { width: 204mm; display: grid; grid-template-columns: 100mm 100mm; grid-auto-rows: 50mm; gap: 3mm 4mm; break-after: page; page-break-after: always; color: #000; font-family: Arial, Helvetica, sans-serif; }
-    .etq-hoja:last-child { break-after: auto; page-break-after: auto; }
-    .etq { box-sizing: border-box; border: .7mm solid #000; padding: 2.5mm 3.5mm; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
-    .etq-nom { font-weight: 700; text-align: center; line-height: 1.08; overflow-wrap: anywhere; }
-    .etq-atl { align-self: center; border: .6mm solid #000; padding: .6mm 3mm; font-weight: 800; font-size: 15pt; letter-spacing: .02em; white-space: nowrap; }
-    .etq-pie { display: flex; justify-content: space-between; gap: 3mm; font-size: 11pt; font-weight: 700; }
+    /* Documentos en tabla (traslado libre vertical, Calidad horizontal): negro sobre blanco, el encabezado se repite en cada hoja */
+    #print.modo-doc { display: block !important; }
+    .doc-hoja { color: #000; font-family: Arial, Helvetica, sans-serif; }
+    .doc-tit { font-size: 15pt; font-weight: 700; text-align: center; margin: 0 0 2mm; text-transform: uppercase; }
+    .doc-sub { font-size: 9pt; text-align: center; margin-bottom: 4mm; }
+    .doc-tabla { width: 100%; border-collapse: collapse; font-size: 10pt; }
+    .doc-tabla thead { display: table-header-group; }
+    .doc-tabla th, .doc-tabla td { border: 1px solid #000; padding: 1.5mm 2mm; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+    .doc-tabla th { background: #E6E6E6; font-weight: 700; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .doc-tabla td.c { text-align: center; white-space: nowrap; overflow-wrap: normal; }
+    .doc-tabla th { overflow-wrap: normal; }
+    .doc-tabla tr { break-inside: avoid; page-break-inside: avoid; }
+    .doc-cal { font-size: 8pt; }
+    .doc-cal th { font-size: 7.5pt; }
     /* Rótulos de conteo: carta horizontal, en negro. Arriba queda libre para la cinta del estante */
     #print.modo-conteo { display: block !important; }
     .rcx-hoja { width: 262mm; height: 198mm; box-sizing: border-box; color: #000; font-family: Arial, Helvetica, sans-serif; break-after: page; page-break-after: always; overflow: hidden; display: flex; flex-direction: column; }
@@ -467,7 +482,8 @@
   .btn-cam2 { width: 52px; height: 52px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
 
   /* ---------- Aviso flotante ---------- */
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--top); color: #FFFFFF; padding: 12px 18px; border-radius: 10px; font-size: 15px; z-index: 20; box-shadow: 0 4px 16px rgba(0,0,0,.25); max-width: 90vw; }
+  /* Fondo oscuro fijo: en el tema claro la barra de arriba (--top) es blanca y el aviso quedaba blanco sobre blanco */
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2A2622; color: #FFFFFF; padding: 12px 18px; border-radius: 10px; font-size: 15px; z-index: 20; box-shadow: 0 4px 16px rgba(0,0,0,.25); max-width: 90vw; }
   .toast.error { background: #B3261E; }
   .toast.ok { background: #1B7A3A; }
 
@@ -960,7 +976,7 @@
   .seg.inv-seg button { height: 40px; padding: 0 8px; font-size: 14px; white-space: nowrap; }
   @media (max-width: 480px) { .seg.inv-seg { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; } }
   .cp-sedes th, .cp-sedes td { text-align: center; vertical-align: middle; }
-  .cp-sedes th:first-child, .cp-sedes td:first-child { text-align: left; }
+  .cp-sedes th:first-child, .cp-sedes td:first-child { text-align: center; }
   .cp-sedes .cp-barra { display: block; margin: 4px auto 0; max-width: 140px; }
   @media (max-width: 600px) { .tabla.cp-sedes { min-width: 0; font-size: 13px; } .tabla.cp-sedes th, .tabla.cp-sedes td { white-space: normal; padding: 6px 3px; } .tabla.cp-sedes th { font-size: 11px; } .tabla.cp-sedes .cp-barra { max-width: 50px; min-width: 0; } }
   .cp-sedes-tot td { border-top: 2px solid var(--borde); background: rgba(26,95,208,.05); }
@@ -1004,7 +1020,7 @@
   .inv-tabla .inv-prod { min-width: 200px; }
   .inv-tabla .g-sap { background: rgba(31, 95, 191, .06); }
   .inv-tabla .inv-grupos th { text-align: center; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; border-bottom: 2px solid var(--borde); }
-  .inv-tabla th.num { text-align: right; }
+  .inv-tabla th.num { text-align: center; }
   .dif { display: inline-block; min-width: 54px; padding: 2px 8px; border-radius: 999px; font-weight: 800; text-align: right; }
   .dif-ok { background: #E6F4EA; color: #1E6B34; }
   .dif-falta { background: #FDECEA; color: #8C1D18; }
@@ -1070,10 +1086,12 @@
   .fac-cal .btn { align-self: flex-start; margin-top: 4px; }
   .tabla-wrap { overflow-x: auto; border: 1px solid var(--borde); border-radius: 10px; background: var(--card); }
   .tabla { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 1100px; }
-  .tabla th { text-align: left; background: var(--bg); color: var(--muted); font-weight: 600; padding: 8px; border-bottom: 1px solid var(--borde); white-space: nowrap; position: sticky; top: 0; }
-  .tabla td { padding: 8px; border-bottom: 1px solid var(--borde); vertical-align: top; white-space: nowrap; }
+  /* Todo centrado: el título y su valor quedan uno encima del otro (no se mezclan los datos de dos columnas).
+     En el celular, las tablas que se vuelven tarjetas tienen su propia alineación más abajo. */
+  .tabla th { text-align: center; background: var(--bg); color: var(--muted); font-weight: 600; padding: 8px; border-bottom: 1px solid var(--borde); white-space: nowrap; position: sticky; top: 0; }
+  .tabla td { padding: 8px; border-bottom: 1px solid var(--borde); vertical-align: top; white-space: nowrap; text-align: center; }
   .tabla td.txt { white-space: normal; min-width: 220px; }
-  .tabla td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tabla td.num { text-align: center; font-variant-numeric: tabular-nums; }
   .tabla tr.fila-mala td { background: var(--sal-bg); }
   .ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
   .ev-foto { position: relative; margin: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -1848,6 +1866,15 @@
   .nr-num { width: 96px; text-align: right; }
   .nr-tabla select.nr-in { width: 76px; }
   .nr-mal td { background: var(--sal-bg); }
+  /* Rótulos de conteo: productos fijos de la ubicación escrita */
+  .rcn-fijos { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--borde); background: var(--bg); }
+  .rcn-fijos .chip { max-width: 100%; height: auto; min-height: 28px; padding: 4px 4px 4px 8px; gap: 4px; white-space: normal; overflow-wrap: anywhere; justify-content: space-between; text-align: left; }
+  .rcn-fijos .chip .icono { flex-shrink: 0; }
+  /* Nuevo recibo: cantidad leída de una foto o un escaneo que no se pudo confirmar */
+  .nr-rev td { background: var(--tag-bg); }
+  .nr-rev-txt { display: block; color: var(--tag-tx); font-weight: 600; margin-top: 4px; white-space: normal; }
+  .nr-rev td.num .link { white-space: normal; }
+  .nr-rev-aviso { padding: 10px 12px; border-radius: 10px; background: var(--tag-bg); color: var(--tag-tx); line-height: 1.45; }
   @media (max-width: 560px) { .nr-docs { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 760px) { .nr-cuerpo { grid-template-columns: minmax(0, 1fr); } }
 
@@ -2094,7 +2121,7 @@
     .pl-acc-abajo { margin-top: 10px; gap: 8px; }
   }
 </style>
-  <script type="module" crossorigin src="./assets/index-TvvSs_Xz.js"></script>
+  <script type="module" crossorigin src="./assets/index-DM4-8GGs.js"></script>
 </head>
 <body>
 <div id="app"><div class="cargando">Cargando…</div></div>
@@ -2103,5 +2130,6 @@
 <div id="print" aria-hidden="true"></div>
 <input id="fotoCodigo" type="file" accept="image/*" capture="environment" style="position:fixed;left:-9999px;opacity:0" aria-hidden="true" tabindex="-1">
 <datalist id="dlProductos"></datalist>
+<script src="config.js"></script>
 </body>
 </html>
